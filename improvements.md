@@ -49,3 +49,19 @@ This document captures planned post-V1 enhancements and architectural improvemen
 - **Linux & SteamOS / Steam Deck (`collectors/linux`):** `journalctl`, `dmesg`, `coredumpctl`, `/sys/class/thermal`, `upower`, package history, plus Steam/Proton/Gamescope log probes.
 - **macOS (`collectors/macos`):** Unified Log (`log show`), `.ips` crash/panic reports, `pmset -g log` sleep/battery diagnostics.
 - **Tauri v2 + Rust Migration:** Swap the Electron shell (`apps/desktop/electron`) for Tauri + Rust while keeping the React UI (behind `PlatformBridge`), `packages/core`, and the `1.0` JSON Probe Contract intact.
+
+---
+
+## 6. Public Release & Launch Checklist (Reddit → Product Hunt)
+
+**Distribution Model:** Keep the repository **open source** (for user trust on UAC/log-reading security) and attach a pre-built **`WinSight Setup.exe`** installer on GitHub Releases so everyday users don't need Node or `.NET 8` SDK.
+
+### Pre-Release Checklist (Before Posting Anywhere)
+1. **Repository Essentials:** Add a clear `README.md` (with screenshots, architecture summary, how local PII scrubbing + pre/post-scrub auditing works, and quick setup for OpenRouter / Ollama) and an open-source `LICENSE` (e.g., MIT).
+2. **Standalone Installer Build & Clean-PC Test:** Run `dotnet publish -c Release -r win-x64 --self-contained` + `pnpm --filter @winsight/desktop package:win` and verify `WinSight Setup.exe` on a clean Windows machine without Node or `.NET 8` SDK installed.
+3. **SmartScreen & Trust Transparency:** Because an unsigned `.exe` triggers Windows SmartScreen warnings initially, publish SHA-256 checksums + a VirusTotal link alongside the GitHub Release.
+4. **Feedback Email & Icon Polish:** Replace `feedback@winsight.local` with a real email or GitHub Issues link, and optionally abstract the literal Windows flag silhouette slightly before submitting to public app stores or Product Hunt to avoid trademark friction (while keeping the dark rounded-square + dissolving-pixels motif for 16px tray & multi-OS branding).
+
+### Launch Sequence
+1. **Phase 1 — Reddit First (`r/windowsapps`, `r/software`, `r/coolgithubprojects`, `r/SideProject`):** Gather real-world feedback across Dell/Lenovo/HP/ASUS hardware, uncover missing probes, and refine onboarding. Lead with *Open Source + Read-Only + Inspectable Pre/Post-Scrub Audit + Upfront UAC*.
+2. **Phase 2 — Product Hunt (1–2 Weeks Later):** Launch once installer friction is ironed out, with a 30-second demo GIF/video and a frictionless 3-step OpenRouter/Ollama onboarding flow.

@@ -324,13 +324,23 @@ export class WinSightStorage {
   }
 
   async saveFlightSnapshot(snapshot: FlightRecorderSnapshot): Promise<void> {
+    const maxFlightSnapshots = 5000;
     this.db.run(
       `INSERT INTO flight_recorder (captured_at, snapshot_json) VALUES (?, ?)`,
       [snapshot.capturedAt, JSON.stringify(snapshot)],
     );
-    // Keep a rolling 7-day ring buffer
+    // Keep a rolling 7-day / max 5,000-row ring buffer
     const cutoff = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    this.db.run(`DELETE FROM flight_recorder WHERE captured_at < ?`, [cutoff]);
+    this.db.run(
+      `DELETE FROM flight_recorder
+       WHERE captured_at < ?
+          OR id NOT IN (
+            SELECT id FROM flight_recorder
+            ORDER BY captured_at DESC, id DESC
+            LIMIT ?
+          )`,
+      [cutoff, maxFlightSnapshots],
+    );
     await this.flushDb();
   }
 
