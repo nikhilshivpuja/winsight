@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import type { CollectorResponse } from '@winsight/shared';
+import {
+  buildDiagnosticSearchQueries,
+  buildMissingProbeMailto,
+  classifyUrlTrust,
+  filterCollectorNoise,
+  filterTrustedCitations,
+  parseStructuredDiagnosis,
+  scrubCollectorResponse,
+  triageQuestion,
+} from '../src/index.js';
+
+function makeFixtureResponse(): CollectorResponse {
+  return {
+    schemaVersion: '1.0',
+    os: 'windows',
+    osVersion: 'Microsoft Windows NT 10.0.22631.0',
+    machineContext: {
+      username: 'nikhi',
+      hostname: 'LAPTOP-X99',
+      userSid: 'S-1-5-21-1234567890-987654321-111111111-1001',
+      wifiSsid: 'HomeFiber5G',
+      localIps: ['192.168.1.42'],
+      macAddresses: ['AA:BB:CC:DD:EE:FF'],
+    },
+    collectedAt: '2026-11-26T05:00:00.000Z',
+    elevated: false,
+    results: [
+      {
+        probeId: 'restart_events',
+        status: 'ok',
+        requiresAdmin: false,
+        collectedAsAdmin: false,
+        durationMs: 40,
+        summary: { rebootCount: 1 },
+        events: [
+          {
+            id: '1',
+            timestamp: '2026-11-26T04:30:00.000Z',
+            source: 'Microsoft-Windows-Kernel-Power',
+            channel: 'System',
+            eventId: 41,
+            level: 'critical',
+            message:
+              'The system has rebooted without cleanly shutting down first on LAPTOP-X99 for user C:\\Users\\nikhi\\AppData\\Local. Bugcheck 0x00000116 nvlddmkm.sys.',
+          },
+          {
+            id: '2',
+            timestamp: '2026-11-26T04:00:00.000Z',
+            source: 'Microsoft-Windows-DistributedCOM',
+            channel: 'System',
+            eventId: 10016,
+            level: 'warning',
+            message: 'The application-specific permission settings do not grant Local Activation permission for SID S-1-5-21-1234567890-987654321-111111111-1001.',
+          },
+          {
+            id: '3',
+            timestamp: '2026-11-26T04:05:00.000Z',
+            source: 'Service Control Manager',
+            channel: 'System',
+            eventId: 7036,
+            level: 'info',
+            message: 'Background Intelligent Transfer Service entered the running state.',
+          },
+        ],
+      },
+    ],
+  };
+}
+
+describe('triageQuestion', () => {
+  it('routes unexpected restart questions and surfaces admin probes upfront', () => {
+    const decision = triageQuestion('Why did my laptop restart half an hour ago?');
+    expect(decision.playbook).toBe('unexpected_restart');
+    expect(decision.probes).toContain('restart_events');
+    expect(decision.probes).toContain('minidump_metadata');
+    expect(decision.adminProbes.some((p) => p.probeId === 'minidump_metadata')).toBe(true);
+    expect(decision.targetTimeIso).toBeTruthy();
+  });
+
+  it('routes sleep and battery drain questions with sleepstudy admin notice', () => {
+    const decision = triageQuestion('Why did my laptop wake up in my bag and drain battery overnight?');
+    expect(decision.playbook).toBe('sleep_battery');
+    expect(decision.adminProbes.some((p) => p.probeId === 'sleep_battery_report')).toBe(true);
+  });
+
+  it('routes slowness questions to live_sluggishness', () => {
+    const decision = triageQuestion('Why is my PC so slow and fans spinning loudly?');
+    expect(decision.playbook).toBe('live_sluggishness');
+    expect(decision.adminProbes).toHaveLength(0);
+  });
+
+  it('falls back cleanly to missing_probe for unsupported topics and builds sanitized mailto', () => {
+    const decision = triageQuestion('Can you decode BitLocker TPM recovery keys?');
+    expect(decision.playbook).toBe('missing_probe');
+    expect(decision.missingCapability?.topic).toBe('Security / Firmware / Network Packet Diagnostics');
+
+    const unknownDecision = triageQuestion('Why is my printer spooling blank pages?');
+    expect(unknownDecision.playbook).toBe('missing_probe');
+    expect(unknownDecision.missingCapability?.topic).toContain('printer');
+
+    const mailto = buildMissingProbeMailto('support@example.com', 'BitLocker TPM', 'Windows 11');
+    expect(mailto).toContain('mailto:support@example.com');
+    expect(mailto).toContain('No%20private%20logs');
+  });
+});
+
+describe('filterCollectorNoise', () => {
+  it('suppresses routine DCOM 10016 and SCM 7036 chatter outside critical windows', () => {
+    const { filtered, stats } = filterCollectorNoise(makeFixtureResponse());
+    expect(stats.suppressedCount).toBe(2);
+    expect(filtered.results[0].events).toHaveLength(1);
+    expect(filtered.results[0].events[0].eventId).toBe(41);
+  });
+});
+
+describe('scrubCollectorResponse', () => {
+  it('redacts usernames, paths, hostnames, SIDs, Wi-Fi SSIDs, MACs, and local IPs while keeping pre-scrub intact', () => {
+    const fixture = makeFixtureResponse();
+    fixture.results[0].events[0].message +=
+      ' WiFi HomeFiber5G IP 192.168.1.42 MAC AA:BB:CC:DD:EE:FF email test@example.com';
+
+    const { scrubbed, preScrubJson, postScrubJson, redactionCounts } =
+      scrubCollectorResponse(fixture);
+
+    expect(preScrubJson).toContain('nikhi');
+    expect(preScrubJson).toContain('LAPTOP-X99');
+    expect(postScrubJson).not.toContain('nikhi');
+    expect(postScrubJson).not.toContain('LAPTOP-X99');
+    expect(postScrubJson).not.toContain('HomeFiber5G');
+    expect(postScrubJson).not.toContain('192.168.1.42');
+    expect(postScrubJson).not.toContain('AA:BB:CC:DD:EE:FF');
+    expect(postScrubJson).not.toContain('test@example.com');
+    expect(scrubbed.machineContext.username).toBe('<USER>');
+    expect(redactionCounts.userPath).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('web-grounding trust filter', () => {
+  it('allows Microsoft and Reddit while blocking SEO fixer/installer sites', () => {
+    expect(classifyUrlTrust('https://learn.microsoft.com/en-us/windows/kernel-power')).toBe('official');
+    expect(classifyUrlTrust('https://www.reddit.com/r/Windows11/comments/abc/kernel_power_41/')).toBe(
+      'trusted_community',
+    );
+    expect(classifyUrlTrust('https://www.restoro.com/fix-kernel-power-41')).toBe('blocked');
+    expect(
+      classifyUrlTrust(
+        'https://someblog.example/fix',
+        'Download our repair tool now',
+        'Scan your PC now with one-click fix',
+      ),
+    ).toBe('blocked');
+
+    const filtered = filterTrustedCitations([
+      { title: 'Restoro Fix', url: 'https://restoro.com/fix' },
+      { title: 'Reddit Thread', url: 'https://reddit.com/r/techsupport/123' },
+      { title: 'MS Docs', url: 'https://learn.microsoft.com/windows/event-41' },
+    ]);
+    expect(filtered.map((c) => c.domain)).toEqual(['learn.microsoft.com', 'reddit.com']);
+  });
+
+  it('builds scrubbed technical search queries without user PII', () => {
+    const { scrubbed } = scrubCollectorResponse(makeFixtureResponse());
+    const queries = buildDiagnosticSearchQueries('Why did my laptop restart?', scrubbed);
+    expect(queries.length).toBeGreaterThan(0);
+    expect(queries.join(' ')).toContain('nvlddmkm.sys');
+    expect(queries.join(' ')).not.toContain('nikhi');
+  });
+});
+
+describe('parseStructuredDiagnosis', () => {
+  it('parses fenced JSON and filters untrusted extra URLs', () => {
+    const raw = `\`\`\`json
+{
+  "confidence": "Confirmed",
+  "bottomLine": "Your NVIDIA GPU driver crashed and triggered a reboot.",
+  "whyItHappened": "Event 41 followed nvlddmkm.sys timeout.",
+  "nextSteps": [
+    {
+      "title": "Update NVIDIA driver",
+      "instructions": "Use official NVIDIA app or clean install.",
+      "risk": "Needs Restart",
+      "riskNote": "Screen will flicker briefly during driver install.",
+      "sourceUrl": "https://www.nvidia.com/drivers",
+      "sourceLabel": "NVIDIA"
+    }
+  ],
+  "extraWebUrls": [
+    { "title": "Sketchy Fixer", "url": "https://restoro.com/nvidia" },
+    { "title": "Microsoft Support", "url": "https://support.microsoft.com/bsod" }
+  ]
+}
+\`\`\``;
+    const out = parseStructuredDiagnosis(raw, []);
+    expect(out.confidence).toBe('Confirmed');
+    expect(out.nextSteps[0].risk).toBe('Needs Restart');
+    expect(out.webSources.map((s) => s.domain)).toEqual(['support.microsoft.com']);
+  });
+});

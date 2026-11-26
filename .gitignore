@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+collectors/windows/bin/
+collectors/windows/obj/
+.DS_Store
+Thumbs.db

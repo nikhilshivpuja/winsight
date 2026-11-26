@@ -1,0 +1,24 @@
+{
+  "name": "winsight",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Conversational Windows system diagnostic detective",
+  "scripts": {
+    "dev": "pnpm --filter @winsight/desktop dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "collector:build": "dotnet build collectors/windows/WinSight.Collector.csproj -c Release",
+    "collector:test": "dotnet test collectors/windows/WinSight.Collector.Tests/WinSight.Collector.Tests.csproj"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}

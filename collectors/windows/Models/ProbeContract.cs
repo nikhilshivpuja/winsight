@@ -1,0 +1,71 @@
+using System.Text.Json.Serialization;
+
+namespace WinSight.Collector.Models;
+
+public sealed record DiagnosticEvent
+{
+    public required string Id { get; init; }
+    public required string Timestamp { get; init; }
+    public required string Source { get; init; }
+    public required string Channel { get; init; }
+    public int? EventId { get; init; }
+    public required string Level { get; init; } // critical | error | warning | info
+    public required string Message { get; init; }
+    public Dictionary<string, object?>? Metadata { get; init; }
+}
+
+public sealed record ProbeResult
+{
+    public required string ProbeId { get; init; }
+    public required string Status { get; init; } // ok | partial | access_denied | unsupported | error
+    public required bool RequiresAdmin { get; init; }
+    public required bool CollectedAsAdmin { get; init; }
+    public required long DurationMs { get; init; }
+    public required Dictionary<string, object?> Summary { get; init; }
+    public required List<DiagnosticEvent> Events { get; init; }
+    public List<string>? Warnings { get; init; }
+}
+
+public sealed record MachineContext
+{
+    public string? Username { get; init; }
+    public string? Hostname { get; init; }
+    public string? UserSid { get; init; }
+    public string? WifiSsid { get; init; }
+    public List<string>? LocalIps { get; init; }
+    public List<string>? MacAddresses { get; init; }
+}
+
+public sealed record CollectorResponse
+{
+    public string SchemaVersion { get; init; } = "1.0";
+    public string Os { get; init; } = "windows";
+    public required string OsVersion { get; init; }
+    public required MachineContext MachineContext { get; init; }
+    public required string CollectedAt { get; init; }
+    public required bool Elevated { get; init; }
+    public required List<ProbeResult> Results { get; init; }
+}
+
+public sealed record ProcessMetric
+{
+    public required string Name { get; init; }
+    public required int Pid { get; init; }
+    public required double CpuPercent { get; init; }
+    public required double MemoryMb { get; init; }
+    public long? DiskBytesPerSec { get; init; }
+}
+
+public sealed record FlightRecorderSnapshot
+{
+    public required string CapturedAt { get; init; }
+    public required double CpuPercent { get; init; }
+    public required double MemoryUsedPercent { get; init; }
+    public required double DiskActivePercent { get; init; }
+    public double? GpuPercent { get; init; }
+    public required bool OnBattery { get; init; }
+    public double? BatteryPercent { get; init; }
+    public string? PowerPlan { get; init; }
+    public bool? ThermalThrottling { get; init; }
+    public required List<ProcessMetric> TopProcesses { get; init; }
+}
