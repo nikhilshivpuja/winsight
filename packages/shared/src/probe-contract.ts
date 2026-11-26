@@ -83,6 +83,12 @@ export interface HardwareProfile {
   bluetoothAndAudio?: HardwareDeviceInfo[];
   storageControllers?: HardwareDeviceInfo[];
   usbDevices?: HardwareDeviceInfo[];
+  monitors?: HardwareDeviceInfo[];
+  inputDevices?: HardwareDeviceInfo[];
+  cameraAndBiometrics?: HardwareDeviceInfo[];
+  npuAndChipset?: HardwareDeviceInfo[];
+  cardReadersAndPrinters?: HardwareDeviceInfo[];
+  thermalZonesC?: number[];
 }
 
 export interface CollectorResponse {

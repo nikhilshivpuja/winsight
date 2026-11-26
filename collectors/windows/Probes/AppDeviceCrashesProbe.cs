@@ -34,11 +34,25 @@ internal sealed class AppDeviceCrashesProbe : IProbe
 
         var (pnpEvents, pnpWarn) = ProbeHelpers.QueryEventLog(
             "Microsoft-Windows-Kernel-PnP/Configuration",
-            "*[System[(EventID=400 or EventID=410 or EventID=411 or EventID=420 or EventID=430)]]",
+            "*[System[(EventID=400 or EventID=410 or EventID=411 or EventID=420 or EventID=430 or EventID=441 or EventID=442)]]",
             context.WindowHours,
-            maxEvents: 20);
+            maxEvents: 25);
         if (pnpWarn != null) warnings.Add(pnpWarn);
         events.AddRange(pnpEvents);
+
+        var (bioEvents, _) = ProbeHelpers.QueryEventLog(
+            "Microsoft-Windows-Biometrics/Operational",
+            "*[System[(Level=1 or Level=2 or Level=3)]]",
+            context.WindowHours,
+            maxEvents: 15);
+        events.AddRange(bioEvents);
+
+        var (printEvents, _) = ProbeHelpers.QueryEventLog(
+            "Microsoft-Windows-PrintService/Admin",
+            "*[System[(Level=1 or Level=2 or Level=3)]]",
+            context.WindowHours,
+            maxEvents: 15);
+        events.AddRange(printEvents);
 
         sw.Stop();
         return Task.FromResult(new ProbeResult
@@ -52,7 +66,9 @@ internal sealed class AppDeviceCrashesProbe : IProbe
             {
                 ["appCrashCount"] = appEvents.Count,
                 ["systemDriverOrTdrCount"] = sysTdr.Count,
-                ["pnpDriverEventCount"] = pnpEvents.Count
+                ["pnpDriverEventCount"] = pnpEvents.Count,
+                ["biometricsEventCount"] = bioEvents.Count,
+                ["printServiceEventCount"] = printEvents.Count
             },
             Events = events.OrderByDescending(e => e.Timestamp).ToList(),
             Warnings = warnings.Count > 0 ? warnings : null

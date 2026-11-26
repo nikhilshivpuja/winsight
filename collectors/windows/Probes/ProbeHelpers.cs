@@ -377,12 +377,20 @@ internal static class ProbeHelpers
         var btAudio = new List<HardwareDeviceInfo>();
         var storageCtrls = new List<HardwareDeviceInfo>();
         var usb = new List<HardwareDeviceInfo>();
+        var monitors = new List<HardwareDeviceInfo>();
+        var inputDevices = new List<HardwareDeviceInfo>();
+        var cameraBio = new List<HardwareDeviceInfo>();
+        var npuChipset = new List<HardwareDeviceInfo>();
+        var cardPrinters = new List<HardwareDeviceInfo>();
 
         try
         {
             const string driverQuery =
                 "SELECT DeviceName, DeviceClass, DriverVersion, DeviceID FROM Win32_PnPSignedDriver " +
-                "WHERE DeviceClass='NET' OR DeviceClass='Bluetooth' OR DeviceClass='MEDIA' OR DeviceClass='SCSIAdapter' OR DeviceClass='USB'";
+                "WHERE DeviceClass='NET' OR DeviceClass='Bluetooth' OR DeviceClass='MEDIA' OR DeviceClass='SCSIAdapter' " +
+                "OR DeviceClass='USB' OR DeviceClass='Monitor' OR DeviceClass='HIDClass' OR DeviceClass='Mouse' " +
+                "OR DeviceClass='Keyboard' OR DeviceClass='Camera' OR DeviceClass='Image' OR DeviceClass='Biometric' " +
+                "OR DeviceClass='ComputeAccelerator' OR DeviceClass='MTD' OR DeviceClass='SDHost' OR DeviceClass='System'";
 
             foreach (var row in QueryWmi(driverQuery))
             {
@@ -415,10 +423,72 @@ internal static class ProbeHelpers
                 {
                     AddUniqueHardware(storageCtrls, info, 8);
                 }
+                else if (cls.Equals("Monitor", StringComparison.OrdinalIgnoreCase))
+                {
+                    AddUniqueHardware(monitors, info, 8);
+                }
                 else if (cls.Equals("USB", StringComparison.OrdinalIgnoreCase))
                 {
-                    AddUniqueHardware(usb, info, 15);
+                    if (IsDockOrUsb4Controller(name))
+                    {
+                        AddUniqueHardware(monitors, info, 12);
+                    }
+                    else
+                    {
+                        AddUniqueHardware(usb, info, 15);
+                    }
                 }
+                else if (cls.Equals("HIDClass", StringComparison.OrdinalIgnoreCase) ||
+                         cls.Equals("Mouse", StringComparison.OrdinalIgnoreCase) ||
+                         cls.Equals("Keyboard", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!IsGenericHidNoise(name))
+                    {
+                        AddUniqueHardware(inputDevices, info, 14);
+                    }
+                }
+                else if (cls.Equals("Camera", StringComparison.OrdinalIgnoreCase) ||
+                         cls.Equals("Image", StringComparison.OrdinalIgnoreCase) ||
+                         cls.Equals("Biometric", StringComparison.OrdinalIgnoreCase))
+                {
+                    AddUniqueHardware(cameraBio, info, 10);
+                }
+                else if (cls.Equals("ComputeAccelerator", StringComparison.OrdinalIgnoreCase) ||
+                         (cls.Equals("System", StringComparison.OrdinalIgnoreCase) && IsNpuOrChipsetDriver(name)))
+                {
+                    if (IsDockOrUsb4Controller(name))
+                    {
+                        AddUniqueHardware(monitors, info, 12);
+                    }
+                    else
+                    {
+                        AddUniqueHardware(npuChipset, info, 14);
+                    }
+                }
+                else if (cls.Equals("MTD", StringComparison.OrdinalIgnoreCase) ||
+                         cls.Equals("SDHost", StringComparison.OrdinalIgnoreCase))
+                {
+                    AddUniqueHardware(cardPrinters, info, 12);
+                }
+            }
+        }
+        catch { /* ignore */ }
+
+        // Enrich external monitors via WmiMonitorID (manufacturer + friendly monitor name)
+        try
+        {
+            foreach (var mon in QueryWmi("SELECT ManufacturerName, UserFriendlyName, InstanceName FROM WmiMonitorID", @"root\wmi"))
+            {
+                string mfg = DecodeWmiString(mon.GetValueOrDefault("ManufacturerName"));
+                string friendly = DecodeWmiString(mon.GetValueOrDefault("UserFriendlyName"));
+                string combined = $"{mfg} {friendly}".Trim();
+                if (string.IsNullOrWhiteSpace(combined)) continue;
+                AddUniqueHardware(monitors, new HardwareDeviceInfo
+                {
+                    Name = combined,
+                    DeviceClass = "Monitor",
+                    PnpDeviceId = mon.GetValueOrDefault("InstanceName")?.ToString()?.Trim()
+                }, 12);
             }
         }
         catch { /* ignore */ }
@@ -445,6 +515,34 @@ internal static class ProbeHelpers
         }
         catch { /* ignore */ }
 
+        // Printers via Win32_Printer + Registry fallback for Printers / Cameras / Biometrics
+        try
+        {
+            foreach (var pr in QueryWmi("SELECT Name, DriverName, PortName FROM Win32_Printer"))
+            {
+                string? name = pr.GetValueOrDefault("Name")?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(name) || IsVirtualPrinter(name)) continue;
+                AddUniqueHardware(cardPrinters, new HardwareDeviceInfo
+                {
+                    Name = name,
+                    DeviceClass = "Printer",
+                    DriverVersion = pr.GetValueOrDefault("DriverName")?.ToString()?.Trim()
+                }, 12);
+            }
+        }
+        catch
+        {
+            ReadPrintersFromRegistry(cardPrinters);
+        }
+
+        if (cameraBio.Count == 0)
+        {
+            ReadClassFromRegistry(@"SYSTEM\CurrentControlSet\Control\Class\{ca3e7ab9-b4c3-4ae6-8251-579ef933890f}", "Camera", cameraBio, 8);
+            ReadClassFromRegistry(@"SYSTEM\CurrentControlSet\Control\Class\{53d29ef7-377c-4d14-864b-eb3a85769359}", "Biometric", cameraBio, 8);
+        }
+
+        var thermalZonesC = ReadThermalZonesCelsius();
+
         return new HardwareProfile
         {
             Manufacturer = manufacturer,
@@ -456,9 +554,125 @@ internal static class ProbeHelpers
             NetworkAdapters = network.Count > 0 ? network : null,
             BluetoothAndAudio = btAudio.Count > 0 ? btAudio : null,
             StorageControllers = storageCtrls.Count > 0 ? storageCtrls : null,
-            UsbDevices = usb.Count > 0 ? usb : null
+            UsbDevices = usb.Count > 0 ? usb : null,
+            Monitors = monitors.Count > 0 ? monitors : null,
+            InputDevices = inputDevices.Count > 0 ? inputDevices : null,
+            CameraAndBiometrics = cameraBio.Count > 0 ? cameraBio : null,
+            NpuAndChipset = npuChipset.Count > 0 ? npuChipset : null,
+            CardReadersAndPrinters = cardPrinters.Count > 0 ? cardPrinters : null,
+            ThermalZonesC = thermalZonesC.Count > 0 ? thermalZonesC : null
         };
     }
+
+    public static List<double> ReadThermalZonesCelsius()
+    {
+        var temps = new List<double>();
+        try
+        {
+            foreach (var row in QueryWmi("SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature", @"root\wmi"))
+            {
+                if (row.GetValueOrDefault("CurrentTemperature") is IConvertible raw)
+                {
+                    double c = Math.Round((Convert.ToDouble(raw) / 10.0) - 273.15, 1);
+                    if (c > -20 && c < 130) temps.Add(c);
+                }
+            }
+        }
+        catch { /* ignore if ACPI thermal zone WMI restricted */ }
+        return temps;
+    }
+
+    private static void ReadPrintersFromRegistry(List<HardwareDeviceInfo> list)
+    {
+        try
+        {
+            using var printKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Printers");
+            if (printKey == null) return;
+            foreach (var name in printKey.GetSubKeyNames())
+            {
+                if (IsVirtualPrinter(name)) continue;
+                using var sub = printKey.OpenSubKey(name);
+                AddUniqueHardware(list, new HardwareDeviceInfo
+                {
+                    Name = name,
+                    DeviceClass = "Printer",
+                    DriverVersion = sub?.GetValue("Printer Driver")?.ToString()?.Trim()
+                }, 12);
+            }
+        }
+        catch { /* ignore */ }
+    }
+
+    private static void ReadClassFromRegistry(string subKeyPath, string deviceClass, List<HardwareDeviceInfo> list, int cap)
+    {
+        try
+        {
+            using var cls = Registry.LocalMachine.OpenSubKey(subKeyPath);
+            if (cls == null) return;
+            foreach (var subName in cls.GetSubKeyNames())
+            {
+                if (!int.TryParse(subName, out _)) continue;
+                using var sub = cls.OpenSubKey(subName);
+                string? desc = sub?.GetValue("DriverDesc")?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(desc)) continue;
+                AddUniqueHardware(list, new HardwareDeviceInfo
+                {
+                    Name = desc,
+                    DeviceClass = deviceClass,
+                    DriverVersion = sub?.GetValue("DriverVersion")?.ToString()?.Trim()
+                }, cap);
+            }
+        }
+        catch { /* ignore */ }
+    }
+
+    private static string DecodeWmiString(object? raw)
+    {
+        if (raw is not Array arr) return "";
+        var chars = new List<char>();
+        foreach (var item in arr)
+        {
+            if (item is IConvertible c)
+            {
+                int code = Convert.ToInt32(c);
+                if (code == 0) break;
+                chars.Add((char)code);
+            }
+        }
+        return new string(chars.ToArray()).Trim();
+    }
+
+    private static bool IsDockOrUsb4Controller(string name) =>
+        name.Contains("USB4", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Thunderbolt", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("UCM", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Type-C", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsGenericHidNoise(string name) =>
+        name.Equals("HID-compliant consumer control device", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("HID-compliant vendor-defined device", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("HID-compliant system controller", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Microsoft Input Configuration Device", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNpuOrChipsetDriver(string name) =>
+        name.Contains("NPU", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("IPU", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Ryzen AI", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Chipset", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("PSP", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("SMU", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Management Engine", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("ACPI", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Embedded Controller", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Serial IO", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("I2C", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsVirtualPrinter(string name) =>
+        name.Equals("Microsoft Print to PDF", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("XPS Document Writer", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("OneNote", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("S-1-5-", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Fax", StringComparison.OrdinalIgnoreCase);
 
     private static void AddUniqueHardware(List<HardwareDeviceInfo> list, HardwareDeviceInfo item, int cap)
     {

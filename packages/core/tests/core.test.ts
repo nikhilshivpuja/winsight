@@ -105,14 +105,20 @@ describe('triageQuestion', () => {
     expect(smartDecision.probes).toContain('predictive_health');
   });
 
+  it('routes monitors/docks, touchpad/stylus, camera/biometrics, NPU/chipset, and printer questions to app_device_crash', () => {
+    expect(triageQuestion('Why did my external monitor and USB-C dock flicker?').playbook).toBe('app_device_crash');
+    expect(triageQuestion('Why did my touchpad and fingerprint Windows Hello stop working?').playbook).toBe('app_device_crash');
+    expect(triageQuestion('Why is my printer spooler stuck and SD card reader failing?').playbook).toBe('app_device_crash');
+  });
+
   it('falls back cleanly to missing_probe for unsupported topics and builds sanitized mailto', () => {
     const decision = triageQuestion('Can you decode BitLocker TPM recovery keys?');
     expect(decision.playbook).toBe('missing_probe');
     expect(decision.missingCapability?.topic).toBe('Security / Firmware / Network Packet Diagnostics');
 
-    const unknownDecision = triageQuestion('Why is my printer spooling blank pages?');
+    const unknownDecision = triageQuestion('Why is my smart fridge failing to sync recipes?');
     expect(unknownDecision.playbook).toBe('missing_probe');
-    expect(unknownDecision.missingCapability?.topic).toContain('printer');
+    expect(unknownDecision.missingCapability?.topic).toContain('fridge');
 
     const mailto = buildMissingProbeMailto('support@example.com', 'BitLocker TPM', 'Windows 11');
     expect(mailto).toContain('mailto:support@example.com');

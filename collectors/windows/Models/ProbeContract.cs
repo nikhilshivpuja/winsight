@@ -56,6 +56,12 @@ public sealed record HardwareProfile
     public List<HardwareDeviceInfo>? BluetoothAndAudio { get; init; }
     public List<HardwareDeviceInfo>? StorageControllers { get; init; }
     public List<HardwareDeviceInfo>? UsbDevices { get; init; }
+    public List<HardwareDeviceInfo>? Monitors { get; init; }
+    public List<HardwareDeviceInfo>? InputDevices { get; init; }
+    public List<HardwareDeviceInfo>? CameraAndBiometrics { get; init; }
+    public List<HardwareDeviceInfo>? NpuAndChipset { get; init; }
+    public List<HardwareDeviceInfo>? CardReadersAndPrinters { get; init; }
+    public List<double>? ThermalZonesC { get; init; }
 }
 
 public sealed record CollectorResponse

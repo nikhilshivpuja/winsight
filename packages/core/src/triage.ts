@@ -38,9 +38,9 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
   },
   {
     id: 'app_device_crash',
-    summary: 'Investigate app freezes/crashes, GPU resets, or hardware failing after updates',
+    summary: 'Investigate app freezes/crashes, display/dock issues, input/biometrics, or hardware failing after updates',
     keywords: [
-      /\b(crash(?:ed|es|ing)?|app\s?hang|not responding|wi-?fi|bluetooth|audio|sound|gpu|nvidia|amd|driver|display|screen flicker|after (?:an? )?update)\b/i,
+      /\b(crash(?:ed|es|ing)?|app\s?hang|not responding|wi-?fi|bluetooth|audio|sound|gpu|nvidia|amd|driver|display|monitor|screen|flicker|hdmi|displayport|usb-?c|thunderbolt|usb4|dock|touchpad|trackpad|keyboard|mouse|stylus|pen|touchscreen|webcam|camera|windows\s?hello|fingerprint|biometric|npu|chipset|sd\s?card|card\s?reader|printer|spooler|after (?:an? )?update)\b/i,
     ],
     probes: ['app_device_crashes', 'reliability_records', 'windows_update_history'],
     defaultWindowHours: 48,
@@ -49,7 +49,8 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     id: 'storage_usb',
     summary: 'Investigate USB/thumbdrive disconnects, SMART/NVMe alerts, or disk I/O errors',
     keywords: [
-      /\b(usb|thumb\s?drive|flash\s?drive|pen\s?drive|external\s?(?:drive|hdd|ssd)|disconnect(?:ed|ing)?|reconnect(?:ed|ing)?|surprise\s?remov|eject(?:ed|ing)?|smart|nvme|stornvme|ssd|hdd|storage\s?(?:drive|error)|disk\s?(?:error|errors|reset|failing)|bad\s?(?:sector|block)|ntfs)\b/i,
+      /\b(usb|thumb\s?drive|flash\s?drive|pen\s?drive|external\s?(?:drive|hdd|ssd)|disconnect(?:ed|ing)?|reconnect(?:ed|ing)?|surprise\s?remov|eject(?:ed|ing)?|nvme|stornvme|ssd|hdd|storage\s?(?:drive|error)|disk\s?(?:error|errors|reset|failing)|bad\s?(?:sector|block)|ntfs|smart\s+(?:status|health|error|errors|drive|disk|ssd|hdd))\b/i,
+      /\bSMART\b/,
     ],
     probes: ['storage_usb_health', 'predictive_health', 'app_device_crashes', 'windows_update_history'],
     defaultWindowHours: 48,
@@ -129,7 +130,8 @@ export function triageQuestion(question: string, now: Date = new Date()): Triage
   for (const rule of PLAYBOOK_RULES) {
     let score = 0;
     for (const kw of rule.keywords) {
-      const matches = normalized.match(new RegExp(kw.source, 'gi'));
+      const flags = kw.flags.includes('g') ? kw.flags : `${kw.flags}g`;
+      const matches = normalized.match(new RegExp(kw.source, flags));
       if (matches) {
         score += matches.length;
       }

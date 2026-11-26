@@ -77,6 +77,21 @@ internal sealed class LivePerformanceProbe : IProbe
             });
         }
 
+        var thermalZonesC = ProbeHelpers.ReadThermalZonesCelsius();
+        double? maxThermalC = thermalZonesC.Count > 0 ? thermalZonesC.Max() : null;
+        if (maxThermalC >= 92)
+        {
+            events.Add(new DiagnosticEvent
+            {
+                Id = "live:high-temp",
+                Timestamp = snapshot.CapturedAt,
+                Source = "MSAcpi_ThermalZoneTemperature",
+                Channel = @"root\wmi",
+                Level = "warning",
+                Message = $"ACPI thermal zone sensor reported {maxThermalC:0.1} °C."
+            });
+        }
+
         sw.Stop();
         return new ProbeResult
         {
@@ -94,6 +109,7 @@ internal sealed class LivePerformanceProbe : IProbe
                 ["batteryPercent"] = snapshot.BatteryPercent,
                 ["powerPlan"] = snapshot.PowerPlan,
                 ["thermalThrottling"] = snapshot.ThermalThrottling,
+                ["thermalZonesC"] = thermalZonesC.Count > 0 ? thermalZonesC : null,
                 ["topProcesses"] = snapshot.TopProcesses
             },
             Events = events
