@@ -116,11 +116,12 @@ Every WinSight diagnostic response follows a consistent structure:
 
 ## 8. Technical Architecture ("How We Build It")
 
-### 8.1 Recommended Stack
-- **Desktop App & Tray:** **Electron + React + TypeScript + Vite** (packages into a standard Windows installer, native System Tray, DPAPI `safeStorage`).
-- **Windows Collector Sidecar:** **C# / .NET 8 CLI (`WinSight.Collector.exe`)** for native `EventLogReader`, CIM/WMI, `powercfg`, minidump metadata inspection, and single-run UAC elevation (`runas`).
-- **OS-Agnostic Core (`packages/core`):** Triage router, noise filter, PII scrubber, audit logger, LLM provider router, web search & anti-spam filter, response formatter.
+### 8.1 V1 Stack & Migration Boundary
+- **Desktop App & Tray (V1):** **Electron + React + TypeScript + Vite** (packages into a standard Windows installer, native System Tray, DPAPI `safeStorage`).
+- **Windows Collector Sidecar (V1):** **C# / .NET 8 CLI (`WinSight.Collector.exe`)** for native `EventLogReader`, CIM/WMI, `powercfg`, minidump metadata inspection, and single-run UAC elevation (`runas`).
+- **OS-Agnostic Core (`packages/core`):** Triage router, noise filter, PII scrubber, audit logger, LLM provider router, web search & anti-spam filter, response formatter—zero Electron dependencies.
 - **Shared Probe Contract (`packages/shared`):** Strongly typed JSON schemas separating OS collectors from the analysis/UI brain.
+- **UI Bridge Abstraction:** The React frontend communicates only through a thin `PlatformBridge` interface (`invoke`), keeping the UI and core cleanly portable for an eventual migration from **Electron + .NET 8** to **Tauri + Rust**.
 - **Local Database:** **SQLite** for conversation history, pre/post-scrub audit trail, and opt-in Flight Recorder snapshots.
 
 ### 8.2 Repository Layout
@@ -153,6 +154,6 @@ Because `packages/core` and `apps/desktop` depend only on the JSON Probe Contrac
 - Antivirus / malware forensics replacement.
 - Deep network packet capture or enterprise multi-PC fleet management.
 
-### Open Items to Confirm Before Implementation
-1. Final sign-off on **Electron + .NET 8** (supported out of the box on current dev machine) vs. installing Rust for Tauri v2.
-2. Target feedback email address for the Missing-Probe `mailto:` fallback.
+### Confirmed Decisions & Remaining Configuration
+1. **Stack (Confirmed):** **Electron + React/TypeScript + .NET 8 Collector** for V1, isolated behind a thin IPC bridge and JSON probe contract for future migration to **Tauri + Rust**.
+2. **Feedback Email (Configurable):** Stored as a configurable constant/setting for the Missing-Probe `mailto:` fallback (final email address to be plugged in later).
