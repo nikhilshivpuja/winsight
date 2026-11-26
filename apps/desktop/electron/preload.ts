@@ -21,7 +21,8 @@ const bridge: PlatformBridge = {
   listEarlyWarnings: () => ipcRenderer.invoke('winsight:listEarlyWarnings'),
   dismissEarlyWarning: (warningId: string, snoozeHours?: number) =>
     ipcRenderer.invoke('winsight:dismissEarlyWarning', warningId, snoozeHours),
-  runPredictiveScanNow: () => ipcRenderer.invoke('winsight:runPredictiveScanNow'),
+  runPredictiveScanNow: (elevated?: boolean) =>
+    ipcRenderer.invoke('winsight:runPredictiveScanNow', elevated),
   investigateEarlyWarning: (warningId: string) =>
     ipcRenderer.invoke('winsight:investigateEarlyWarning', warningId),
   openExternalUrl: (url: string) => ipcRenderer.invoke('winsight:openExternalUrl', url),

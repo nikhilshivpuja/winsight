@@ -46,6 +46,10 @@ export function App() {
   const [history, setHistory] = useState<DiagnosisResponse[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<EarlyWarning[]>([]);
+  const [scanNotice, setScanNotice] = useState<{
+    message: string;
+    canEscalate: boolean;
+  } | null>(null);
   const [scanningHealth, setScanningHealth] = useState(false);
   const [flightStatus, setFlightStatus] = useState<{
     enabled: boolean;
@@ -154,13 +158,28 @@ export function App() {
     }
   }
 
-  async function handleRunHealthScan() {
+  async function handleRunHealthScan(elevated = false) {
     if (scanningHealth || busy) return;
     setScanningHealth(true);
+    setScanNotice(null);
     setError(null);
     try {
-      const next = await getPlatformBridge().runPredictiveScanNow();
-      setWarnings(next);
+      const res = await getPlatformBridge().runPredictiveScanNow(elevated);
+      setWarnings(res.warnings);
+      if (res.skippedAdminChecks.length > 0 && !res.ranElevated) {
+        setScanNotice({
+          message:
+            'Basic predictive scan completed (SMART drive health & LiveKernelReports require Administrator permission).',
+          canEscalate: true,
+        });
+      } else if (res.warnings.length === 0) {
+        setScanNotice({
+          message: res.ranElevated
+            ? 'Full elevated health scan completed: no early failure signatures detected.'
+            : 'Health scan completed: no early failure signatures detected.',
+          canEscalate: false,
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Predictive health scan failed.');
     } finally {
@@ -264,6 +283,21 @@ export function App() {
         </header>
 
         <main className="content">
+          {scanNotice && (
+            <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: '0.86rem', color: 'var(--muted)' }}>{scanNotice.message}</span>
+              {scanNotice.canEscalate && (
+                <button
+                  className="btn btn-primary"
+                  disabled={scanningHealth || busy}
+                  onClick={() => void handleRunHealthScan(true)}
+                >
+                  Run Deep Scan (Admin)
+                </button>
+              )}
+            </div>
+          )}
+
           <EarlyWarningsPanel
             warnings={warnings}
             busy={busy}

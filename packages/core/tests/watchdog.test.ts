@@ -131,4 +131,21 @@ describe('evaluatePredictiveSignals', () => {
     expect(third.upserts).toHaveLength(0);
     expect(third.toNotify).toHaveLength(0);
   });
+
+  it('excludes browsers, Steam, and Windows Update from memory-leak and disk-saturation false alarms', () => {
+    const snapshots = Array.from({ length: 8 }, (_, idx) =>
+      makeSnap(idx, {
+        diskActivePercent: 96,
+        memoryUsedPercent: 86,
+        topProcesses: [
+          { name: 'chrome', pid: 10, cpuPercent: 10, memoryMb: 800 + idx * 120 },
+          { name: 'TiWorker', pid: 20, cpuPercent: 25, memoryMb: 200 },
+        ],
+      }),
+    );
+
+    const rules = evaluatePredictiveSignals({ snapshots }).map((c) => c.ruleId);
+    expect(rules).not.toContain('memory_creep_leak');
+    expect(rules).not.toContain('disk_saturation_trend');
+  });
 });

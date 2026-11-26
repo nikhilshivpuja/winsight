@@ -133,6 +133,12 @@ export interface DiagnosisResponse {
   };
 }
 
+export interface PredictiveScanSummary {
+  warnings: EarlyWarning[];
+  skippedAdminChecks: string[];
+  ranElevated: boolean;
+}
+
 export interface RunDiagnosisInput {
   question: string;
   triage: TriageDecision;
@@ -159,7 +165,7 @@ export interface PlatformBridge {
   setTrayCollectorEnabled(enabled: boolean): Promise<boolean>;
   listEarlyWarnings(): Promise<EarlyWarning[]>;
   dismissEarlyWarning(warningId: string, snoozeHours?: number): Promise<void>;
-  runPredictiveScanNow(): Promise<EarlyWarning[]>;
+  runPredictiveScanNow(elevated?: boolean): Promise<PredictiveScanSummary>;
   investigateEarlyWarning(warningId: string): Promise<DiagnosisResponse>;
   openExternalUrl(url: string): Promise<void>;
   testLlmConnection(config: LlmConfig): Promise<{ ok: boolean; message: string }>;

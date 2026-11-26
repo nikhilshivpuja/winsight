@@ -19,6 +19,16 @@ export interface EarlyWarningCandidate {
 
 const DEFAULT_COOLDOWN_MS = 24 * 3_600_000;
 
+/**
+ * Processes whose RAM growth or disk burst is usually legitimate user activity
+ * (browsers, game updaters, Windows Update, IDEs/compilers) so we avoid noisy alerts.
+ */
+const EXPECTED_MEMORY_HEAVY_PROCS =
+  /^(chrome|msedge|firefox|brave|opera|vivaldi|steam|steamwebhelper|epicgameslauncher|code|devenv|msbuild|node|dotnet|cargo|rustc|blender|premiere|obs64)$/i;
+
+const EXPECTED_DISK_BURST_PROCS =
+  /^(tiworker|trustedinstaller|msiexec|steam|epicgameslauncher|battle\.net|robocopy|onedrive)$/i;
+
 function detectMemoryCreep(snapshots: FlightRecorderSnapshot[]): {
   processName: string;
   deltaMb: number;
@@ -37,6 +47,7 @@ function detectMemoryCreep(snapshots: FlightRecorderSnapshot[]): {
   const seriesByProc = new Map<string, number[]>();
   for (const snap of ordered) {
     for (const proc of snap.topProcesses) {
+      if (EXPECTED_MEMORY_HEAVY_PROCS.test(proc.name)) continue;
       const list = seriesByProc.get(proc.name) ?? [];
       list.push(proc.memoryMb);
       seriesByProc.set(proc.name, list);
@@ -76,8 +87,13 @@ export function evaluatePredictiveSignals(input: {
   const throttleHits = recentTen.filter((s) => s.thermalThrottling === true).length;
   const recentFive = snapshots.slice(0, 5);
   const diskSatHits = recentFive.filter((s) => s.diskActivePercent >= 90).length;
+  const allExpectedDiskBursts =
+    recentFive.length === 5 &&
+    recentFive.every((s) =>
+      s.topProcesses.some((p) => EXPECTED_DISK_BURST_PROCS.test(p.name)),
+    );
 
-  if (recentFive.length === 5 && diskSatHits === 5) {
+  if (recentFive.length === 5 && diskSatHits === 5 && !allExpectedDiskBursts) {
     warnings.push({
       ruleId: 'disk_saturation_trend',
       severity: 'medium',

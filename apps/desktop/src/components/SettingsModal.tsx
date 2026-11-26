@@ -229,6 +229,9 @@ export function SettingsModal({
               Start quietly in System Tray when Windows boots
             </span>
           </label>
+          <span style={{ fontSize: '0.75rem', color: 'var(--muted)', paddingLeft: 22 }}>
+            In dev mode this registers your current repo path in Windows Startup; uncheck before moving or deleting this folder.
+          </span>
         </div>
 
         <div className="field">

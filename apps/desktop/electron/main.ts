@@ -223,8 +223,8 @@ function registerIpc(): void {
       storage.dismissEarlyWarning(warningId, snoozeHours),
   );
 
-  ipcMain.handle('winsight:runPredictiveScanNow', () =>
-    trayRecorder.runPredictiveScanNow(),
+  ipcMain.handle('winsight:runPredictiveScanNow', (_event, elevated = false) =>
+    trayRecorder.runPredictiveScanNow(Boolean(elevated)),
   );
 
   ipcMain.handle('winsight:investigateEarlyWarning', async (_event, warningId: string) => {

@@ -1,5 +1,5 @@
 import { app, Menu, nativeImage, Notification, Tray, type BrowserWindow } from 'electron';
-import type { EarlyWarning } from '@winsight/shared';
+import type { EarlyWarning, PredictiveScanSummary } from '@winsight/shared';
 import {
   evaluatePredictiveSignals,
   mergeAndFilterWatchdogWarnings,
@@ -7,12 +7,17 @@ import {
 import { captureFlightSnapshot, runWindowsCollector } from './collector-runner.js';
 import type { WinSightStorage } from './storage.js';
 
+const AC_SNAPSHOT_INTERVAL_MS = 60_000;
+const BATTERY_SNAPSHOT_INTERVAL_MS = 180_000;
+const AC_WATCHDOG_INTERVAL_MS = 5 * 60_000;
+const BATTERY_WATCHDOG_INTERVAL_MS = 15 * 60_000;
+
 export class TrayFlightRecorder {
   private tray: Tray | null = null;
   private snapshotTimer: NodeJS.Timeout | null = null;
   private watchdogTimer: NodeJS.Timeout | null = null;
-  private initialWatchdogTimeout: NodeJS.Timeout | null = null;
   private running = false;
+  private onBattery = false;
 
   constructor(
     private readonly storage: WinSightStorage,
@@ -38,17 +43,26 @@ export class TrayFlightRecorder {
     return this.running;
   }
 
-  async runPredictiveScanNow(): Promise<EarlyWarning[]> {
+  async runPredictiveScanNow(elevated = false): Promise<PredictiveScanSummary> {
     const snapshots = this.storage.getRecentFlightSnapshots(24, 30);
     let collectorResponse;
+    const skippedAdminChecks: string[] = [];
+
     try {
       collectorResponse = await runWindowsCollector(
         {
           probes: ['predictive_health'],
           windowHours: 48,
         },
-        false,
+        elevated,
       );
+
+      const pred = collectorResponse.results.find((r) => r.probeId === 'predictive_health');
+      for (const warn of pred?.warnings ?? []) {
+        if (/SMART|LiveKernelReports|Access/i.test(warn)) {
+          skippedAdminChecks.push(warn.trim());
+        }
+      }
     } catch {
       // Trend rules on Flight Recorder snapshots still work even if collector fails
     }
@@ -69,51 +83,60 @@ export class TrayFlightRecorder {
       this.showWarningNotification(warning);
     }
 
-    return this.storage.listEarlyWarnings(false);
+    return {
+      warnings: this.storage.listEarlyWarnings(false),
+      skippedAdminChecks,
+      ranElevated: Boolean(collectorResponse?.elevated),
+    };
   }
 
   private start(): void {
     this.running = true;
     this.ensureTray();
 
-    const sampleOnce = async () => {
+    const runSampleAndReschedule = async () => {
       if (!this.running) return;
       try {
         const snapshot = await captureFlightSnapshot();
+        this.onBattery = snapshot.onBattery;
         await this.storage.saveFlightSnapshot(snapshot);
       } catch {
         // Ignore transient sampling errors in background loop
       }
+
+      if (this.running) {
+        const delay = this.onBattery
+          ? BATTERY_SNAPSHOT_INTERVAL_MS
+          : AC_SNAPSHOT_INTERVAL_MS;
+        this.snapshotTimer = setTimeout(() => void runSampleAndReschedule(), delay);
+      }
     };
 
-    void sampleOnce();
-    this.snapshotTimer = setInterval(() => {
-      void sampleOnce();
-    }, 60_000);
+    const runWatchdogAndReschedule = async () => {
+      if (!this.running) return;
+      await this.runPredictiveScanNow(false);
 
-    // Run predictive watchdog 20s after boot/start, then every 5 minutes (zero LLM cost)
-    this.initialWatchdogTimeout = setTimeout(() => {
-      if (this.running) void this.runPredictiveScanNow();
-    }, 20_000);
+      if (this.running) {
+        const delay = this.onBattery
+          ? BATTERY_WATCHDOG_INTERVAL_MS
+          : AC_WATCHDOG_INTERVAL_MS;
+        this.watchdogTimer = setTimeout(() => void runWatchdogAndReschedule(), delay);
+      }
+    };
 
-    this.watchdogTimer = setInterval(() => {
-      if (this.running) void this.runPredictiveScanNow();
-    }, 5 * 60_000);
+    void runSampleAndReschedule();
+    this.watchdogTimer = setTimeout(() => void runWatchdogAndReschedule(), 20_000);
   }
 
   stop(): void {
     this.running = false;
     if (this.snapshotTimer) {
-      clearInterval(this.snapshotTimer);
+      clearTimeout(this.snapshotTimer);
       this.snapshotTimer = null;
     }
     if (this.watchdogTimer) {
-      clearInterval(this.watchdogTimer);
+      clearTimeout(this.watchdogTimer);
       this.watchdogTimer = null;
-    }
-    if (this.initialWatchdogTimeout) {
-      clearTimeout(this.initialWatchdogTimeout);
-      this.initialWatchdogTimeout = null;
     }
     if (this.tray) {
       this.tray.destroy();
@@ -151,7 +174,7 @@ export class TrayFlightRecorder {
       },
       {
         label: 'Run Predictive Health Scan Now',
-        click: () => void this.runPredictiveScanNow(),
+        click: () => void this.runPredictiveScanNow(false),
       },
       {
         label: 'Pause Flight Recorder',
