@@ -83,10 +83,10 @@ export function extractTimeWindow(question: string, now: Date = new Date()): {
   }
 
   if (/\b(last night|overnight|yesterday)\b/i.test(question)) {
-    return { windowHours: 36 };
+    return { windowHours: 48 };
   }
 
-  if (/\b(this week|past few days|lately)\b/i.test(question)) {
+  if (/\b(2\s*days?\s*ago|two\s*days?\s*ago|couple\s*(?:of\s*)?days?\s*ago|this week|past few days|lately)\b/i.test(question)) {
     return { windowHours: 72 };
   }
 

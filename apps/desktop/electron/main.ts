@@ -1,7 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type {
   AppSettings,
   CollectorResponse,
@@ -16,8 +15,6 @@ import {
 import { runWindowsCollector } from './collector-runner.js';
 import { WinSightStorage } from './storage.js';
 import { TrayFlightRecorder } from './tray.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let mainWindow: BrowserWindow | null = null;
 const storage = new WinSightStorage();

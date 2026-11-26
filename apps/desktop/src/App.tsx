@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Activity, Cpu, Send, Settings } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Activity, Cpu, Loader2, Send, Settings } from 'lucide-react';
 import type { AppSettings, DiagnosisResponse, TriageDecision } from '@winsight/shared';
 import { getPlatformBridge } from './bridge';
 import { DiagnosisCard } from './components/DiagnosisCard';
@@ -13,6 +13,13 @@ const STARTER_QUESTIONS = [
   'Why did an app or driver crash after an update?',
 ];
 
+const LOADING_STAGES = [
+  'Running local Windows diagnostic probes...',
+  'Scanning pre-crash events & filtering background noise...',
+  'Scrubbing private PC details before AI analysis...',
+  'Checking trusted Microsoft & community guides...',
+];
+
 export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -20,7 +27,10 @@ export function App() {
 
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
+  const [runningQuestion, setRunningQuestion] = useState<string | null>(null);
+  const [loadingStage, setLoadingStage] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const loaderRef = useRef<HTMLDivElement | null>(null);
 
   const [pendingConsent, setPendingConsent] = useState<{
     question: string;
@@ -59,12 +69,25 @@ export function App() {
     void refreshState();
   }, []);
 
+  useEffect(() => {
+    if (!busy) {
+      setLoadingStage(0);
+      return;
+    }
+    loaderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const interval = setInterval(() => {
+      setLoadingStage((prev) => (prev + 1) % LOADING_STAGES.length);
+    }, 2200);
+    return () => clearInterval(interval);
+  }, [busy]);
+
   async function submitQuestion(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
 
     setError(null);
     setBusy(true);
+    setRunningQuestion(trimmed);
     try {
       const bridge = getPlatformBridge();
       const triage = await bridge.triageQuestion(trimmed);
@@ -72,6 +95,7 @@ export function App() {
       if (triage.adminProbes.length > 0) {
         setPendingConsent({ question: trimmed, triage });
         setBusy(false);
+        setRunningQuestion(null);
         return;
       }
 
@@ -87,27 +111,31 @@ export function App() {
       setError(err instanceof Error ? err.message : 'Failed to run diagnosis.');
     } finally {
       setBusy(false);
+      setRunningQuestion(null);
     }
   }
 
   async function resolveConsent(allowElevation: boolean) {
     if (!pendingConsent) return;
+    const consent = pendingConsent;
+    setPendingConsent(null);
     setBusy(true);
+    setRunningQuestion(consent.question);
     setError(null);
     try {
       const diagnosis = await getPlatformBridge().runDiagnosis({
-        question: pendingConsent.question,
-        triage: pendingConsent.triage,
+        question: consent.question,
+        triage: consent.triage,
         allowElevation,
       });
       setHistory((prev) => [diagnosis, ...prev]);
       setSelectedId(diagnosis.id);
-      setPendingConsent(null);
       setQuestion('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Elevated diagnostic run failed.');
     } finally {
       setBusy(false);
+      setRunningQuestion(null);
     }
   }
 
@@ -183,7 +211,12 @@ export function App() {
             </p>
             <div className="chips">
               {STARTER_QUESTIONS.map((q) => (
-                <button key={q} className="chip" onClick={() => void submitQuestion(q)}>
+                <button
+                  key={q}
+                  className="chip"
+                  disabled={busy}
+                  onClick={() => void submitQuestion(q)}
+                >
                   {q}
                 </button>
               ))}
@@ -196,7 +229,7 @@ export function App() {
             </div>
           )}
 
-          {pendingConsent && (
+          {pendingConsent && !busy && (
             <PermissionCard
               question={pendingConsent.question}
               triage={pendingConsent.triage}
@@ -207,13 +240,20 @@ export function App() {
             />
           )}
 
-          {busy && !pendingConsent && (
-            <div className="card">
-              <strong>Investigating your Windows diagnostics...</strong>
-              <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: '0.86rem' }}>
-                Running local probes, filtering noise, scrubbing private identifiers, and checking
-                trusted guidance.
-              </p>
+          {busy && (
+            <div ref={loaderRef} className="card loader-card" role="status" aria-live="polite">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Loader2 size={18} color="#60a5fa" className="spin" />
+                <div>
+                  <strong>Investigating: {runningQuestion ?? 'your Windows diagnostics'}</strong>
+                  <div style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: 3 }}>
+                    {LOADING_STAGES[loadingStage]}
+                  </div>
+                </div>
+              </div>
+              <div className="progress-track">
+                <div className="progress-bar" />
+              </div>
             </div>
           )}
 
@@ -236,8 +276,8 @@ export function App() {
               disabled={busy}
             />
             <button className="btn btn-primary" type="submit" disabled={busy || !question.trim()}>
-              <Send size={15} />
-              Investigate
+              {busy ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+              {busy ? 'Investigating...' : 'Investigate'}
             </button>
           </div>
         </form>

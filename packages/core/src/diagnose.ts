@@ -30,17 +30,17 @@ export interface DiagnosePipelineResult {
 function buildLocalReceipts(scrubbed: CollectorResponse): LocalReceipt[] {
   const receipts: LocalReceipt[] = [];
   for (const probe of scrubbed.results) {
-    for (const ev of probe.events.slice(0, 5)) {
+    for (const ev of probe.events.slice(0, 12)) {
       receipts.push({
         probeId: probe.probeId,
         timestamp: ev.timestamp,
         channel: ev.channel,
         eventId: ev.eventId,
-        summary: ev.message.slice(0, 220),
+        summary: ev.message.slice(0, 260),
       });
     }
   }
-  return receipts.slice(0, 16);
+  return receipts.slice(0, 24);
 }
 
 export async function runDiagnosticPipeline(

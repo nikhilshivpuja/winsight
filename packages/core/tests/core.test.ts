@@ -77,6 +77,9 @@ describe('triageQuestion', () => {
     expect(decision.probes).toContain('minidump_metadata');
     expect(decision.adminProbes.some((p) => p.probeId === 'minidump_metadata')).toBe(true);
     expect(decision.targetTimeIso).toBeTruthy();
+
+    expect(triageQuestion('Why did my laptop shut down yesterday?').windowHours).toBe(48);
+    expect(triageQuestion('Why did it restart 2 days ago?').windowHours).toBe(72);
   });
 
   it('routes sleep and battery drain questions with sleepstudy admin notice', () => {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
 using System.Management;
 using System.Runtime.Versioning;
+using System.Xml.Linq;
 using WinSight.Collector.Models;
 
 namespace WinSight.Collector.Probes;
@@ -15,12 +16,39 @@ internal static class ProbeHelpers
         int windowHours,
         int maxEvents = 40)
     {
-        var events = new List<DiagnosticEvent>();
         long msBack = (long)windowHours * 3600L * 1000L;
         string timeFilter = $"*[System[TimeCreated[timediff(@SystemTime) <= {msBack}]]]";
         string fullQuery = string.IsNullOrWhiteSpace(queryFilter)
             ? timeFilter
             : $"{timeFilter} and {queryFilter}";
+
+        return ExecuteEventLogQuery(channel, fullQuery, maxEvents, includeEventData: true);
+    }
+
+    public static (List<DiagnosticEvent> Events, string? AccessWarning) QueryEventLogRange(
+        string channel,
+        string? queryFilter,
+        DateTimeOffset startUtc,
+        DateTimeOffset endUtc,
+        int maxEvents = 35)
+    {
+        string startIso = startUtc.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        string endIso = endUtc.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        string timeFilter = $"*[System[TimeCreated[@SystemTime >= '{startIso}' and @SystemTime <= '{endIso}']]]";
+        string fullQuery = string.IsNullOrWhiteSpace(queryFilter)
+            ? timeFilter
+            : $"{timeFilter} and {queryFilter}";
+
+        return ExecuteEventLogQuery(channel, fullQuery, maxEvents, includeEventData: false);
+    }
+
+    private static (List<DiagnosticEvent> Events, string? AccessWarning) ExecuteEventLogQuery(
+        string channel,
+        string fullQuery,
+        int maxEvents,
+        bool includeEventData)
+    {
+        var events = new List<DiagnosticEvent>();
 
         try
         {
@@ -36,6 +64,10 @@ internal static class ProbeHelpers
                 using (record)
                 {
                     string message = SafeFormatDescription(record);
+                    Dictionary<string, object?>? metadata = includeEventData
+                        ? ExtractEventData(record)
+                        : null;
+
                     events.Add(new DiagnosticEvent
                     {
                         Id = $"{channel}:{record.RecordId ?? 0}",
@@ -44,7 +76,8 @@ internal static class ProbeHelpers
                         Channel = channel,
                         EventId = record.Id,
                         Level = MapLevel(record.Level),
-                        Message = Truncate(message, 600)
+                        Message = Truncate(message, 600),
+                        Metadata = metadata
                     });
                 }
             }
@@ -62,6 +95,40 @@ internal static class ProbeHelpers
         catch (Exception ex)
         {
             return (events, $"Could not query '{channel}': {ex.Message}");
+        }
+    }
+
+    private static Dictionary<string, object?>? ExtractEventData(EventRecord record)
+    {
+        try
+        {
+            string xml = record.ToXml();
+            if (string.IsNullOrWhiteSpace(xml)) return null;
+
+            var doc = XDocument.Parse(xml);
+            var dataNodes = doc.Descendants()
+                .Where(e => e.Name.LocalName == "Data")
+                .ToList();
+
+            if (dataNodes.Count == 0) return null;
+
+            var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            int unnamedIdx = 0;
+            foreach (var node in dataNodes)
+            {
+                string key = node.Attribute("Name")?.Value ?? $"param{unnamedIdx++}";
+                string val = node.Value?.Trim() ?? "";
+                if (!string.IsNullOrEmpty(val))
+                {
+                    dict[key] = val;
+                }
+            }
+
+            return dict.Count > 0 ? dict : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 

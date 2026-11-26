@@ -10,9 +10,9 @@ await Promise.all([
     entryPoints: [path.join(rootDir, 'electron', 'main.ts')],
     bundle: true,
     platform: 'node',
-    format: 'esm',
+    format: 'cjs',
     target: 'node20',
-    outfile: path.join(rootDir, 'dist-electron', 'main.js'),
+    outfile: path.join(rootDir, 'dist-electron', 'main.cjs'),
     external: ['electron', 'sql.js'],
   }),
   build({

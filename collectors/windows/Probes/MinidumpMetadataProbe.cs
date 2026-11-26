@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using Microsoft.Win32;
 using WinSight.Collector.Models;
 
 namespace WinSight.Collector.Probes;
@@ -17,13 +18,13 @@ internal sealed class MinidumpMetadataProbe : IProbe
         var events = new List<DiagnosticEvent>();
         var warnings = new List<string>();
 
-        string minidumpDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            "Minidump");
+        string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string minidumpDir = Path.Combine(windowsDir, "Minidump");
+        string liveKernelDir = Path.Combine(windowsDir, "LiveKernelReports");
+        string dumpSetting = DescribeCrashControlSetting();
 
         if (!context.IsElevated)
         {
-            // Check if directory is readable as standard user; typically protected by default.
             try
             {
                 if (Directory.Exists(minidumpDir))
@@ -43,7 +44,8 @@ internal sealed class MinidumpMetadataProbe : IProbe
                     DurationMs = sw.ElapsedMilliseconds,
                     Summary = new Dictionary<string, object?>
                     {
-                        ["reason"] = "Administrator permission required to inspect C:\\Windows\\Minidump."
+                        ["reason"] = "Administrator permission required to inspect C:\\Windows\\Minidump.",
+                        ["crashDumpConfig"] = dumpSetting
                     },
                     Events = events,
                     Warnings = new List<string> { "Minidump folder requires elevation." }
@@ -51,49 +53,10 @@ internal sealed class MinidumpMetadataProbe : IProbe
             }
         }
 
-        int dumpCount = 0;
-        var cutoff = DateTimeOffset.UtcNow.AddHours(-context.WindowHours);
+        var cutoffUtc = DateTimeOffset.UtcNow.AddHours(-context.WindowHours).UtcDateTime;
+        int minidumpCount = ScanDumpDirectory(minidumpDir, SearchOption.TopDirectoryOnly, "WindowsMinidump", "C:\\Windows\\Minidump", cutoffUtc, events, warnings);
+        int liveKernelCount = ScanDumpDirectory(liveKernelDir, SearchOption.AllDirectories, "LiveKernelReport", "C:\\Windows\\LiveKernelReports", cutoffUtc, events, warnings);
 
-        if (Directory.Exists(minidumpDir))
-        {
-            try
-            {
-                var files = new DirectoryInfo(minidumpDir)
-                    .GetFiles("*.dmp")
-                    .Where(f => f.LastWriteTimeUtc >= cutoff.UtcDateTime)
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .Take(10)
-                    .ToList();
-
-                dumpCount = files.Count;
-
-                foreach (var file in files)
-                {
-                    var header = TryReadDumpHeader(file.FullName);
-                    events.Add(new DiagnosticEvent
-                    {
-                        Id = $"dmp:{file.Name}",
-                        Timestamp = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToString("O"),
-                        Source = "WindowsMinidump",
-                        Channel = "C:\\Windows\\Minidump",
-                        Level = "critical",
-                        Message = header is not null
-                            ? $"Crash dump {file.Name}: BugCheck {header.BugCheckHex} (Params: {header.ParamsSummary})"
-                            : $"Crash dump {file.Name} ({file.Length / 1024} KB)"
-                    });
-                }
-            }
-            catch (UnauthorizedAccessException)
-            {
-                warnings.Add("Access denied reading minidump files.");
-            }
-            catch (Exception ex)
-            {
-                warnings.Add($"Error scanning minidumps: {ex.Message}");
-            }
-        }
-
-        // Also check BugCheck 1001 events which often hold the BugCheck code & dump path even when dump reading fails
         var (bugChecks, bcWarn) = ProbeHelpers.QueryEventLog(
             "System",
             "*[System[Provider[@Name='Microsoft-Windows-WER-SystemErrorReporting'] or (EventID=1001)]]",
@@ -113,12 +76,88 @@ internal sealed class MinidumpMetadataProbe : IProbe
             Summary = new Dictionary<string, object?>
             {
                 ["minidumpDirectoryExists"] = Directory.Exists(minidumpDir),
-                ["recentDumpCount"] = dumpCount,
-                ["bugCheckEventCount"] = bugChecks.Count
+                ["recentDumpCount"] = minidumpCount,
+                ["liveKernelReportCount"] = liveKernelCount,
+                ["bugCheckEventCount"] = bugChecks.Count,
+                ["crashDumpConfig"] = dumpSetting
             },
             Events = events.OrderByDescending(e => e.Timestamp).ToList(),
             Warnings = warnings.Count > 0 ? warnings : null
         });
+    }
+
+    private static int ScanDumpDirectory(
+        string dirPath,
+        SearchOption option,
+        string source,
+        string channel,
+        DateTime cutoffUtc,
+        List<DiagnosticEvent> events,
+        List<string> warnings)
+    {
+        if (!Directory.Exists(dirPath)) return 0;
+
+        try
+        {
+            var files = new DirectoryInfo(dirPath)
+                .GetFiles("*.dmp", option)
+                .Where(f => f.LastWriteTimeUtc >= cutoffUtc)
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Take(10)
+                .ToList();
+
+            foreach (var file in files)
+            {
+                var header = TryReadDumpHeader(file.FullName);
+                string relName = Path.GetRelativePath(dirPath, file.FullName);
+                events.Add(new DiagnosticEvent
+                {
+                    Id = $"dmp:{source}:{relName}",
+                    Timestamp = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToString("O"),
+                    Source = source,
+                    Channel = channel,
+                    Level = "critical",
+                    Message = header is not null
+                        ? $"Dump {relName}: BugCheck {header.BugCheckHex} (Params: {header.ParamsSummary})"
+                        : $"Live/crash dump {relName} ({file.Length / 1024} KB)"
+                });
+            }
+
+            return files.Count;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            warnings.Add($"Access denied scanning {channel}.");
+        }
+        catch (Exception ex)
+        {
+            warnings.Add($"Error scanning {channel}: {ex.Message}");
+        }
+
+        return 0;
+    }
+
+    private static string DescribeCrashControlSetting()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\CrashControl");
+            if (key == null) return "unknown";
+            int enabled = Convert.ToInt32(key.GetValue("CrashDumpEnabled", -1));
+            return enabled switch
+            {
+                0 => "Disabled (0) - Windows is configured not to save crash dumps",
+                1 => "Complete Memory Dump (1)",
+                2 => "Kernel Memory Dump (2)",
+                3 => "Small Memory Dump 256KB (3)",
+                7 => "Automatic Memory Dump (7)",
+                _ => $"Code {enabled}"
+            };
+        }
+        catch
+        {
+            return "unknown";
+        }
     }
 
     private sealed record DumpHeaderInfo(string BugCheckHex, string ParamsSummary);

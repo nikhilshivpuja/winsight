@@ -5,6 +5,7 @@
   "description": "Conversational Windows system diagnostic detective",
   "scripts": {
     "dev": "pnpm --filter @winsight/desktop dev",
+    "start": "pnpm --filter @winsight/desktop start",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
