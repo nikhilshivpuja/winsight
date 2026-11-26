@@ -90,6 +90,7 @@ internal sealed partial class RestartEventsProbe : IProbe
         string? bugcheckHex = latestKp41?.Metadata?.GetValueOrDefault("bugcheckHex")?.ToString();
 
         var latestRestart = enrichedAnchors.FirstOrDefault(e => e.EventId is 41 or 1074 or 6008 or 1001);
+        var systemConfig = ProbeHelpers.ReadSystemConfigState();
 
         sw.Stop();
         return Task.FromResult(new ProbeResult
@@ -107,7 +108,11 @@ internal sealed partial class RestartEventsProbe : IProbe
                 ["thermalWarningCount"] = thermalCount,
                 ["preCrashClueCount"] = preCrashEvents.Count,
                 ["kernelPowerBugcheckHex"] = bugcheckHex,
-                ["latestRestartSummary"] = latestRestart?.Message
+                ["latestRestartSummary"] = latestRestart?.Message,
+                ["crashDumpEnabled"] = systemConfig.GetValueOrDefault("crashDumpEnabled"),
+                ["crashDumpConfig"] = systemConfig.GetValueOrDefault("crashDumpConfig"),
+                ["fastStartupEnabled"] = systemConfig.GetValueOrDefault("fastStartupEnabled"),
+                ["pendingWindowsUpdateReboot"] = systemConfig.GetValueOrDefault("pendingWindowsUpdateReboot")
             },
             Events = allEvents,
             Warnings = warnings.Count > 0 ? warnings : null

@@ -30,15 +30,16 @@ const SYSTEM_PROMPT = `You are WinSight, a friendly, transparent Windows diagnos
 
 Rules you MUST follow:
 1. Base every claim ONLY on the provided local diagnostic data and trusted web citations. Never invent Event IDs, timestamps, or drivers.
-2. Connect causal clues across logs: pay special attention to "[Pre-Crash -Xs]" events preceding Event 41/6008, Kernel-Power 41 BugcheckCode / SleepInProgress / PowerButtonTimestamp fields, LiveKernelReports dumps, WHEA hardware errors, Display 4101 GPU resets, and CrashDumpEnabled settings. If BugcheckCode is 0x00000000 and no pre-crash driver errors exist, explain clearly what that narrows it down to (instant power/battery/EC/thermal cutoff) and suggest enabling Small Memory Dumps if disabled.
-3. Explain in plain English first, without scary jargon. If logs show no clear root cause, set confidence to "Inconclusive" or "Likely" honestly rather than overclaiming.
-4. STRICT ANTI-SPAM RULE: NEVER recommend downloading third-party "PC Fixer", "Registry Cleaner", or "Driver Updater" installers unless it is from an official hardware/OS vendor (Microsoft, NVIDIA, AMD, Intel, Dell, Lenovo, HP, ASUS) or independently corroborated across trusted community sources.
-5. Every recommended next step MUST include:
+2. Connect causal clues across logs: pay special attention to "[Pre-Crash -Xs]" events preceding Event 41/6008, Kernel-Power 41 BugcheckCode / SleepInProgress / PowerButtonTimestamp fields, LiveKernelReports dumps, WHEA hardware errors, Display 4101 GPU resets, and verifiedSystemState.
+3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Instead, acknowledge the active setting (e.g., "Small Memory Dumps are already enabled (256KB), so power cut too abruptly for Windows to write one") and recommend only genuinely applicable checks.
+4. Explain in plain English first, without scary jargon. If logs show no clear root cause (e.g. BugcheckCode 0x00000000 with zero pre-crash driver errors), set confidence to "Inconclusive" or "Likely" honestly rather than overclaiming.
+5. STRICT ANTI-SPAM RULE: NEVER recommend downloading third-party "PC Fixer", "Registry Cleaner", or "Driver Updater" installers unless it is from an official hardware/OS vendor (Microsoft, NVIDIA, AMD, Intel, Dell, Lenovo, HP, ASUS) or independently corroborated across trusted community sources.
+6. Every recommended next step MUST include:
    - "risk": "Safe" | "Needs Restart" | "Advanced"
    - "riskNote": brief explanation of any side effects
    - "sourceUrl": URL from the provided web citations or official Microsoft docs when applicable
    - "sourceLabel": short source name (e.g. "Microsoft Learn", "r/Windows11")
-5. Respond ONLY with valid JSON matching this schema:
+7. Respond ONLY with valid JSON matching this schema:
 {
   "confidence": "Confirmed" | "Likely" | "Inconclusive",
   "bottomLine": "2-3 sentence plain-English answer",
@@ -56,11 +57,49 @@ Rules you MUST follow:
   "extraWebUrls": [{"title": "...", "url": "https://..."}]
 }`;
 
+export interface VerifiedSystemState {
+  crashDumpEnabled?: boolean;
+  crashDumpConfig?: string;
+  fastStartupEnabled?: boolean;
+  pendingWindowsUpdateReboot?: boolean;
+  powerPlan?: string;
+  batteryHealthPercent?: number;
+  recentDumpCount?: number;
+  liveKernelReportCount?: number;
+}
+
+export function extractVerifiedSystemState(scrubbed: CollectorResponse): VerifiedSystemState {
+  const state: VerifiedSystemState = {};
+  for (const probe of scrubbed.results) {
+    const s = probe.summary;
+    if (typeof s.crashDumpEnabled === 'boolean') state.crashDumpEnabled = s.crashDumpEnabled;
+    if (typeof s.crashDumpConfig === 'string' && s.crashDumpConfig !== 'unknown') {
+      state.crashDumpConfig = s.crashDumpConfig;
+      if (state.crashDumpEnabled === undefined) {
+        state.crashDumpEnabled = !s.crashDumpConfig.startsWith('Disabled (0)');
+      }
+    }
+    if (typeof s.fastStartupEnabled === 'boolean') state.fastStartupEnabled = s.fastStartupEnabled;
+    if (typeof s.pendingWindowsUpdateReboot === 'boolean') {
+      state.pendingWindowsUpdateReboot = s.pendingWindowsUpdateReboot;
+    }
+    if (typeof s.powerPlan === 'string') state.powerPlan = s.powerPlan;
+    if (typeof s.batteryHealthPercent === 'number') state.batteryHealthPercent = s.batteryHealthPercent;
+    if (typeof s.recentDumpCount === 'number') state.recentDumpCount = s.recentDumpCount;
+    if (typeof s.liveKernelReportCount === 'number') {
+      state.liveKernelReportCount = s.liveKernelReportCount;
+    }
+  }
+  return state;
+}
+
 function buildUserPrompt(input: LlmPromptInput): string {
+  const verifiedSystemState = extractVerifiedSystemState(input.scrubbed);
   return JSON.stringify(
     {
       userQuestion: input.question,
       playbook: input.playbook,
+      verifiedSystemState,
       diagnosticEvidence: input.scrubbed,
       trustedWebCitations: input.webCitations,
       webSearchNote: input.useOpenRouterOnline
@@ -86,9 +125,34 @@ function normalizeRisk(val: unknown): RiskLevel {
   return 'Safe';
 }
 
+export function filterRedundantRecommendations(
+  steps: NextStepRecommendation[],
+  verifiedState: VerifiedSystemState,
+): NextStepRecommendation[] {
+  return steps.filter((step) => {
+    const text = `${step.title} ${step.instructions}`;
+    if (
+      verifiedState.crashDumpEnabled === true &&
+      /\b(enable|turn\s+on|activate|set\s+up)\b.{0,40}\b(small\s+)?(memory|crash|mini)\s*dumps?\b/i.test(
+        text,
+      )
+    ) {
+      return false;
+    }
+    if (
+      verifiedState.fastStartupEnabled === false &&
+      /\b(disable|turn\s+off|uncheck)\b.{0,30}\bfast\s+startup\b/i.test(text)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
 export function parseStructuredDiagnosis(
   rawText: string,
   existingCitations: WebCitation[],
+  verifiedState: VerifiedSystemState = {},
 ): LlmDiagnosisOutput {
   const jsonMatch = rawText.match(/\{[\s\S]*\}/);
   if (!jsonMatch) {
@@ -125,7 +189,7 @@ export function parseStructuredDiagnosis(
       }
     }
 
-    const nextSteps: NextStepRecommendation[] = Array.isArray(parsed.nextSteps)
+    const rawNextSteps: NextStepRecommendation[] = Array.isArray(parsed.nextSteps)
       ? parsed.nextSteps.map((step) => ({
           title: typeof step.title === 'string' ? step.title : 'Suggested check',
           instructions: typeof step.instructions === 'string' ? step.instructions : '',
@@ -136,6 +200,8 @@ export function parseStructuredDiagnosis(
           sourceLabel: typeof step.sourceLabel === 'string' ? step.sourceLabel : undefined,
         }))
       : [];
+
+    const nextSteps = filterRedundantRecommendations(rawNextSteps, verifiedState);
 
     return {
       confidence: normalizeConfidence(parsed.confidence),
@@ -338,7 +404,8 @@ export async function runLlmDiagnosis(
     }
   }
 
-  return parseStructuredDiagnosis(rawText, merged);
+  const verifiedState = extractVerifiedSystemState(input.scrubbed);
+  return parseStructuredDiagnosis(rawText, merged, verifiedState);
 }
 
 export async function testLlmConnection(

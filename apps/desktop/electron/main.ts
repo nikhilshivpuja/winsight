@@ -258,6 +258,7 @@ function registerIpc(): void {
     });
 
     await storage.saveDiagnosis(diagnosis, audit, settings.auditRetentionDays);
+    await storage.dismissEarlyWarning(warningId, 24);
     return diagnosis;
   });
 

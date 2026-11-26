@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.Versioning;
-using Microsoft.Win32;
 using WinSight.Collector.Models;
 
 namespace WinSight.Collector.Probes;
@@ -21,7 +20,8 @@ internal sealed class MinidumpMetadataProbe : IProbe
         string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         string minidumpDir = Path.Combine(windowsDir, "Minidump");
         string liveKernelDir = Path.Combine(windowsDir, "LiveKernelReports");
-        string dumpSetting = DescribeCrashControlSetting();
+        var sysConfig = ProbeHelpers.ReadSystemConfigState();
+        string dumpSetting = sysConfig.GetValueOrDefault("crashDumpConfig")?.ToString() ?? "unknown";
 
         if (!context.IsElevated)
         {
@@ -135,29 +135,6 @@ internal sealed class MinidumpMetadataProbe : IProbe
         }
 
         return 0;
-    }
-
-    private static string DescribeCrashControlSetting()
-    {
-        try
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\CrashControl");
-            if (key == null) return "unknown";
-            int enabled = Convert.ToInt32(key.GetValue("CrashDumpEnabled", -1));
-            return enabled switch
-            {
-                0 => "Disabled (0) - Windows is configured not to save crash dumps",
-                1 => "Complete Memory Dump (1)",
-                2 => "Kernel Memory Dump (2)",
-                3 => "Small Memory Dump 256KB (3)",
-                7 => "Automatic Memory Dump (7)",
-                _ => $"Code {enabled}"
-            };
-        }
-        catch
-        {
-            return "unknown";
-        }
     }
 
     private sealed record DumpHeaderInfo(string BugCheckHex, string ParamsSummary);

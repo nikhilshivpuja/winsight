@@ -196,6 +196,7 @@ export function App() {
       const diagnosis = await getPlatformBridge().investigateEarlyWarning(warning.id);
       setHistory((prev) => [diagnosis, ...prev]);
       setSelectedId(diagnosis.id);
+      setWarnings((prev) => prev.filter((w) => w.id !== warning.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to investigate early warning.');
     } finally {

@@ -3,6 +3,7 @@ using System.Diagnostics.Eventing.Reader;
 using System.Management;
 using System.Runtime.Versioning;
 using System.Xml.Linq;
+using Microsoft.Win32;
 using WinSight.Collector.Models;
 
 namespace WinSight.Collector.Probes;
@@ -228,4 +229,52 @@ internal static class ProbeHelpers
 
     private static string Truncate(string input, int maxLen) =>
         input.Length <= maxLen ? input : input[..maxLen] + "...";
+
+    public static Dictionary<string, object?> ReadSystemConfigState()
+    {
+        var config = new Dictionary<string, object?>();
+
+        try
+        {
+            using var crashKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\CrashControl");
+            if (crashKey != null)
+            {
+                int enabled = Convert.ToInt32(crashKey.GetValue("CrashDumpEnabled", -1));
+                config["crashDumpEnabled"] = enabled > 0;
+                config["crashDumpConfig"] = enabled switch
+                {
+                    0 => "Disabled (0) - Windows is configured not to save crash dumps",
+                    1 => "Complete Memory Dump (1)",
+                    2 => "Kernel Memory Dump (2)",
+                    3 => "Small Memory Dump 256KB (3)",
+                    7 => "Automatic Memory Dump (7)",
+                    _ => $"Code {enabled}"
+                };
+            }
+        }
+        catch { /* ignore */ }
+
+        try
+        {
+            using var powerKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power");
+            if (powerKey != null)
+            {
+                object? hiber = powerKey.GetValue("HiberbootEnabled");
+                if (hiber != null)
+                {
+                    config["fastStartupEnabled"] = Convert.ToInt32(hiber) == 1;
+                }
+            }
+        }
+        catch { /* ignore */ }
+
+        try
+        {
+            using var wuReboot = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
+            config["pendingWindowsUpdateReboot"] = wuReboot != null;
+        }
+        catch { /* ignore */ }
+
+        return config;
+    }
 }

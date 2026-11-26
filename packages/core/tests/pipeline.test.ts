@@ -132,4 +132,67 @@ describe('runDiagnosticPipeline', () => {
     expect(result.diagnosis.localReceipts).toHaveLength(1);
     expect(result.diagnosis.webSources.map((w) => w.domain)).toEqual(['support.microsoft.com']);
   });
+
+  it('filters out redundant recommendations like turning on Small Memory Dumps when already enabled', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  confidence: 'Likely',
+                  bottomLine: 'Sudden power cutoff with BugcheckCode 0x00000000.',
+                  whyItHappened: 'Small Memory Dumps are already enabled, but power dropped abruptly.',
+                  nextSteps: [
+                    {
+                      title: 'Enable Small Memory Dumps',
+                      instructions: 'Open System Properties and turn on Small Memory Dumps (256 KB).',
+                      risk: 'Safe',
+                      riskNote: 'Low risk.',
+                    },
+                    {
+                      title: 'Inspect power adapter and battery',
+                      instructions: 'Check USB-C PD cable and battery connector.',
+                      risk: 'Safe',
+                      riskNote: 'Physical inspection.',
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const collectorWithConfig: CollectorResponse = {
+      ...sampleCollector,
+      results: [
+        {
+          ...sampleCollector.results[0],
+          summary: {
+            ...sampleCollector.results[0].summary,
+            crashDumpEnabled: true,
+            crashDumpConfig: 'Small Memory Dump 256KB (3)',
+            fastStartupEnabled: false,
+          },
+        },
+      ],
+    };
+
+    const triage = triageQuestion('Why did my laptop shut down yesterday?');
+    const result = await runDiagnosticPipeline({
+      id: 'diag-3',
+      auditId: 'aud-3',
+      question: 'Why did my laptop shut down yesterday?',
+      triage,
+      collectorResponse: collectorWithConfig,
+      settings: baseSettings,
+    });
+
+    expect(result.diagnosis.nextSteps).toHaveLength(1);
+    expect(result.diagnosis.nextSteps[0].title).toBe('Inspect power adapter and battery');
+  });
 });
