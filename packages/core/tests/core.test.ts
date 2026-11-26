@@ -94,6 +94,17 @@ describe('triageQuestion', () => {
     expect(decision.adminProbes).toHaveLength(0);
   });
 
+  it('routes USB thumbdrive disconnect and SMART/NVMe disk questions to storage_usb', () => {
+    const usbDecision = triageQuestion('can you tell me why my thumbdrive hot disconnected and reconnected');
+    expect(usbDecision.playbook).toBe('storage_usb');
+    expect(usbDecision.probes).toContain('storage_usb_health');
+
+    const smartDecision = triageQuestion('My storage drive logged SMART or NVMe disk errors—what should I do?');
+    expect(smartDecision.playbook).toBe('storage_usb');
+    expect(smartDecision.probes).toContain('storage_usb_health');
+    expect(smartDecision.probes).toContain('predictive_health');
+  });
+
   it('falls back cleanly to missing_probe for unsupported topics and builds sanitized mailto', () => {
     const decision = triageQuestion('Can you decode BitLocker TPM recovery keys?');
     expect(decision.playbook).toBe('missing_probe');
@@ -121,6 +132,11 @@ describe('filterCollectorNoise', () => {
 describe('scrubCollectorResponse', () => {
   it('redacts usernames, paths, hostnames, SIDs, Wi-Fi SSIDs, MACs, and local IPs while keeping pre-scrub intact', () => {
     const fixture = makeFixtureResponse();
+    fixture.hardwareProfile = {
+      model: 'ProArt PX13',
+      gpus: [{ name: 'NVIDIA GeForce RTX 4070', driverVersion: '32.0.15.6614' }],
+      bluetoothAndAudio: [{ name: "nikhi's AirPods", deviceClass: 'Bluetooth' }],
+    };
     fixture.results[0].events[0].message +=
       ' WiFi HomeFiber5G IP 192.168.1.42 MAC AA:BB:CC:DD:EE:FF email test@example.com';
 
@@ -132,6 +148,7 @@ describe('scrubCollectorResponse', () => {
     expect(postScrubJson).not.toContain('nikhi');
     expect(postScrubJson).not.toContain('LAPTOP-X99');
     expect(postScrubJson).not.toContain('HomeFiber5G');
+    expect(scrubbed.hardwareProfile?.gpus?.[0]?.name).toBe('NVIDIA GeForce RTX 4070');
     expect(postScrubJson).not.toContain('192.168.1.42');
     expect(postScrubJson).not.toContain('AA:BB:CC:DD:EE:FF');
     expect(postScrubJson).not.toContain('test@example.com');

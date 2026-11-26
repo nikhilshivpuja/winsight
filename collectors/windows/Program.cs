@@ -69,6 +69,7 @@ internal static class Program
         {
             OsVersion = Environment.OSVersion.VersionString,
             MachineContext = await CollectMachineContextAsync(),
+            HardwareProfile = ProbeHelpers.CollectHardwareProfile(),
             CollectedAt = DateTimeOffset.UtcNow.ToString("O"),
             Elevated = isElevated,
             Results = results
@@ -91,7 +92,8 @@ internal static class Program
             new LivePerformanceProbe(),
             new BootPerformanceProbe(),
             new AppDeviceCrashesProbe(),
-            new PredictiveHealthProbe()
+            new PredictiveHealthProbe(),
+            new StorageUsbHealthProbe()
         ];
 
         return probes.ToDictionary(p => p.ProbeId, StringComparer.OrdinalIgnoreCase);

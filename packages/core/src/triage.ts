@@ -45,6 +45,15 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     probes: ['app_device_crashes', 'reliability_records', 'windows_update_history'],
     defaultWindowHours: 48,
   },
+  {
+    id: 'storage_usb',
+    summary: 'Investigate USB/thumbdrive disconnects, SMART/NVMe alerts, or disk I/O errors',
+    keywords: [
+      /\b(usb|thumb\s?drive|flash\s?drive|pen\s?drive|external\s?(?:drive|hdd|ssd)|disconnect(?:ed|ing)?|reconnect(?:ed|ing)?|surprise\s?remov|eject(?:ed|ing)?|smart|nvme|stornvme|ssd|hdd|storage\s?(?:drive|error)|disk\s?(?:error|errors|reset|failing)|bad\s?(?:sector|block)|ntfs)\b/i,
+    ],
+    probes: ['storage_usb_health', 'predictive_health', 'app_device_crashes', 'windows_update_history'],
+    defaultWindowHours: 48,
+  },
 ];
 
 const UNSUPPORTED_HINTS: Array<{ pattern: RegExp; topic: string; explanation: string }> = [

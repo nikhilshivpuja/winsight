@@ -186,6 +186,9 @@ export function scrubCollectorResponse(response: CollectorResponse): ScrubResult
       localIps: response.machineContext.localIps?.length ? ['<LOCAL_IP>'] : undefined,
       macAddresses: response.machineContext.macAddresses?.length ? ['<MAC_ADDRESS>'] : undefined,
     },
+    hardwareProfile: response.hardwareProfile
+      ? (scrubUnknown(response.hardwareProfile, response.machineContext, counts) as CollectorResponse['hardwareProfile'])
+      : undefined,
     results: response.results.map((probe) => ({
       ...probe,
       summary: scrubUnknown(probe.summary, response.machineContext, counts) as Record<

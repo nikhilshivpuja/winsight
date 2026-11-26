@@ -36,12 +36,35 @@ public sealed record MachineContext
     public List<string>? MacAddresses { get; init; }
 }
 
+public sealed record HardwareDeviceInfo
+{
+    public required string Name { get; init; }
+    public string? DeviceClass { get; init; }
+    public string? DriverVersion { get; init; }
+    public string? PnpDeviceId { get; init; }
+}
+
+public sealed record HardwareProfile
+{
+    public string? Manufacturer { get; init; }
+    public string? Model { get; init; }
+    public string? BiosVersion { get; init; }
+    public string? CpuName { get; init; }
+    public double? TotalRamGb { get; init; }
+    public List<HardwareDeviceInfo>? Gpus { get; init; }
+    public List<HardwareDeviceInfo>? NetworkAdapters { get; init; }
+    public List<HardwareDeviceInfo>? BluetoothAndAudio { get; init; }
+    public List<HardwareDeviceInfo>? StorageControllers { get; init; }
+    public List<HardwareDeviceInfo>? UsbDevices { get; init; }
+}
+
 public sealed record CollectorResponse
 {
     public string SchemaVersion { get; init; } = "1.0";
     public string Os { get; init; } = "windows";
     public required string OsVersion { get; init; }
     public required MachineContext MachineContext { get; init; }
+    public HardwareProfile? HardwareProfile { get; init; }
     public required string CollectedAt { get; init; }
     public required bool Elevated { get; init; }
     public required List<ProbeResult> Results { get; init; }

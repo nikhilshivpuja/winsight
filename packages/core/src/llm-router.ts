@@ -31,7 +31,7 @@ const SYSTEM_PROMPT = `You are WinSight, a friendly, transparent Windows diagnos
 Rules you MUST follow:
 1. Base every claim ONLY on the provided local diagnostic data and trusted web citations. Never invent Event IDs, timestamps, or drivers.
 2. Connect causal clues across logs: pay special attention to "[Pre-Crash -Xs]" events preceding Event 41/6008, Kernel-Power 41 BugcheckCode / SleepInProgress / PowerButtonTimestamp fields, LiveKernelReports dumps, WHEA hardware errors, Display 4101 GPU resets, and verifiedSystemState.
-3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Instead, acknowledge the active setting (e.g., "Small Memory Dumps are already enabled (256KB), so power cut too abruptly for Windows to write one") and recommend only genuinely applicable checks.
+3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, disabling USB Selective Suspend, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Always identify drives and hardware components in everyday terms using "verifiedSystemState.hardware", "verifiedSystemState.physicalDisks", and "verifiedSystemState.logicalVolumes" (e.g., "your C: drive (NVMe SSD)", "your NVIDIA GeForce RTX 4070 (driver 566.14)", "your Intel Wi-Fi 6E AX211", or "your SanDisk USB drive") rather than raw numbers or IDs like "Disk 1", "PCI\\VEN_...", or "USB\\VID_...".
 4. Explain in plain English first, without scary jargon. If logs show no clear root cause (e.g. BugcheckCode 0x00000000 with zero pre-crash driver errors), set confidence to "Inconclusive" or "Likely" honestly rather than overclaiming.
 5. STRICT ANTI-SPAM RULE: NEVER recommend downloading third-party "PC Fixer", "Registry Cleaner", or "Driver Updater" installers unless it is from an official hardware/OS vendor (Microsoft, NVIDIA, AMD, Intel, Dell, Lenovo, HP, ASUS) or independently corroborated across trusted community sources.
 6. Every recommended next step MUST include:
@@ -62,14 +62,22 @@ export interface VerifiedSystemState {
   crashDumpConfig?: string;
   fastStartupEnabled?: boolean;
   pendingWindowsUpdateReboot?: boolean;
+  usbSelectiveSuspendEnabled?: boolean;
+  pcieAspmSetting?: string;
   powerPlan?: string;
   batteryHealthPercent?: number;
   recentDumpCount?: number;
   liveKernelReportCount?: number;
+  logicalVolumes?: unknown[];
+  physicalDisks?: unknown[];
+  hardware?: CollectorResponse['hardwareProfile'];
 }
 
 export function extractVerifiedSystemState(scrubbed: CollectorResponse): VerifiedSystemState {
   const state: VerifiedSystemState = {};
+  if (scrubbed.hardwareProfile) {
+    state.hardware = scrubbed.hardwareProfile;
+  }
   for (const probe of scrubbed.results) {
     const s = probe.summary;
     if (typeof s.crashDumpEnabled === 'boolean') state.crashDumpEnabled = s.crashDumpEnabled;
@@ -83,11 +91,21 @@ export function extractVerifiedSystemState(scrubbed: CollectorResponse): Verifie
     if (typeof s.pendingWindowsUpdateReboot === 'boolean') {
       state.pendingWindowsUpdateReboot = s.pendingWindowsUpdateReboot;
     }
+    if (typeof s.usbSelectiveSuspendEnabled === 'boolean') {
+      state.usbSelectiveSuspendEnabled = s.usbSelectiveSuspendEnabled;
+    }
+    if (typeof s.pcieAspmSetting === 'string') state.pcieAspmSetting = s.pcieAspmSetting;
     if (typeof s.powerPlan === 'string') state.powerPlan = s.powerPlan;
     if (typeof s.batteryHealthPercent === 'number') state.batteryHealthPercent = s.batteryHealthPercent;
     if (typeof s.recentDumpCount === 'number') state.recentDumpCount = s.recentDumpCount;
     if (typeof s.liveKernelReportCount === 'number') {
       state.liveKernelReportCount = s.liveKernelReportCount;
+    }
+    if (Array.isArray(s.logicalVolumes) && s.logicalVolumes.length > 0) {
+      state.logicalVolumes = s.logicalVolumes;
+    }
+    if (Array.isArray(s.physicalDisks) && s.physicalDisks.length > 0) {
+      state.physicalDisks = s.physicalDisks;
     }
   }
   return state;
@@ -142,6 +160,12 @@ export function filterRedundantRecommendations(
     if (
       verifiedState.fastStartupEnabled === false &&
       /\b(disable|turn\s+off|uncheck)\b.{0,30}\bfast\s+startup\b/i.test(text)
+    ) {
+      return false;
+    }
+    if (
+      verifiedState.usbSelectiveSuspendEnabled === false &&
+      /\b(disable|turn\s+off)\b.{0,35}\busb\s+selective\s+suspend\b/i.test(text)
     ) {
       return false;
     }

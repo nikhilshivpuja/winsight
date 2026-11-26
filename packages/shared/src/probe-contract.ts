@@ -3,6 +3,7 @@ export type PlaybookId =
   | 'sleep_battery'
   | 'live_sluggishness'
   | 'app_device_crash'
+  | 'storage_usb'
   | 'missing_probe';
 
 export type ProbeId =
@@ -15,7 +16,8 @@ export type ProbeId =
   | 'live_performance'
   | 'boot_performance'
   | 'app_device_crashes'
-  | 'predictive_health';
+  | 'predictive_health'
+  | 'storage_usb_health';
 
 export type EventLevel = 'critical' | 'error' | 'warning' | 'info';
 
@@ -63,11 +65,32 @@ export interface MachineContext {
   macAddresses?: string[];
 }
 
+export interface HardwareDeviceInfo {
+  name: string;
+  deviceClass?: string;
+  driverVersion?: string;
+  pnpDeviceId?: string;
+}
+
+export interface HardwareProfile {
+  manufacturer?: string;
+  model?: string;
+  biosVersion?: string;
+  cpuName?: string;
+  totalRamGb?: number;
+  gpus?: HardwareDeviceInfo[];
+  networkAdapters?: HardwareDeviceInfo[];
+  bluetoothAndAudio?: HardwareDeviceInfo[];
+  storageControllers?: HardwareDeviceInfo[];
+  usbDevices?: HardwareDeviceInfo[];
+}
+
 export interface CollectorResponse {
   schemaVersion: '1.0';
   os: 'windows' | 'linux' | 'macos';
   osVersion: string;
   machineContext: MachineContext;
+  hardwareProfile?: HardwareProfile;
   collectedAt: string;
   elevated: boolean;
   results: ProbeResult[];
@@ -163,5 +186,12 @@ export const PROBE_CATALOG: Record<ProbeId, ProbeDefinition> = {
     title: 'Predictive Hardware, Storage & Driver Health Scan',
     requiresAdmin: false,
     adminReason: 'Scans WHEA, disk/NVMe, GPU TDR, thermal, and SMART indicators.',
+  },
+  storage_usb_health: {
+    id: 'storage_usb_health',
+    title: 'Storage Drive, NVMe SMART & USB Disconnect Diagnostics',
+    requiresAdmin: false,
+    adminReason:
+      'Reads disk/Ntfs/USB/Kernel-PnP logs, USB Selective Suspend, PCIe ASPM, and Storage WMI counters.',
   },
 };
