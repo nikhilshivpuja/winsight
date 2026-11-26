@@ -12,16 +12,34 @@ const appDir = path.resolve(__dirname, '..');
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 
+const attached = process.argv.includes('--attach');
+
 if (process.argv.includes('--dry-run')) {
-  console.log(JSON.stringify({ electronExe, appDir, hasRunAsNode: 'ELECTRON_RUN_AS_NODE' in env }));
+  console.log(
+    JSON.stringify({
+      electronExe,
+      appDir,
+      hasRunAsNode: 'ELECTRON_RUN_AS_NODE' in env,
+      detached: !attached,
+    }),
+  );
   process.exit(0);
 }
 
-const child = spawn(electronExe, [appDir], {
-  stdio: 'inherit',
-  env,
-});
-
-child.on('exit', (code) => {
-  process.exit(code ?? 0);
-});
+if (attached) {
+  const child = spawn(electronExe, [appDir], {
+    stdio: 'inherit',
+    env,
+  });
+  child.on('exit', (code) => {
+    process.exit(code ?? 0);
+  });
+} else {
+  const child = spawn(electronExe, [appDir], {
+    detached: true,
+    stdio: 'ignore',
+    env,
+  });
+  child.unref();
+  console.log('WinSight launched independently.');
+}
