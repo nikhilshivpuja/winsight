@@ -1,4 +1,5 @@
 import { app, Menu, nativeImage, Notification, Tray, type BrowserWindow } from 'electron';
+import path from 'node:path';
 import type { EarlyWarning, PredictiveScanSummary } from '@winsight/shared';
 import {
   evaluatePredictiveSignals,
@@ -150,6 +151,7 @@ export class TrayFlightRecorder {
     const notif = new Notification({
       title: `WinSight Early Warning (${warning.severity.toUpperCase()})`,
       body: `${warning.title} — ${warning.summary}`,
+      icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     });
     notif.on('click', () => this.showWindow());
     notif.show();
@@ -158,10 +160,11 @@ export class TrayFlightRecorder {
   private ensureTray(): void {
     if (this.tray) return;
 
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#2563eb"/><circle cx="8" cy="8" r="4" fill="none" stroke="#ffffff" stroke-width="2"/></svg>`;
-    const icon = nativeImage.createFromDataURL(
-      `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
-    );
+    const trayPath = path.join(__dirname, '..', 'assets', 'tray-icon.png');
+    let icon = nativeImage.createFromPath(trayPath);
+    if (icon.isEmpty()) {
+      icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon.png'));
+    }
 
     this.tray = new Tray(icon);
     this.tray.setToolTip('WinSight Flight Recorder & Predictive Watchdog (Active)');

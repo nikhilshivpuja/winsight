@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Cpu, Loader2, Radar, Send, Settings } from 'lucide-react';
+import { Activity, Loader2, Radar, Send, Settings } from 'lucide-react';
 import type {
   AppSettings,
   DiagnosisResponse,
   EarlyWarning,
   TriageDecision,
 } from '@winsight/shared';
+import logoUrl from '../assets/icon.png';
 import { getPlatformBridge } from './bridge';
 import { DiagnosisCard } from './components/DiagnosisCard';
 import { EarlyWarningsPanel } from './components/EarlyWarningsPanel';
@@ -216,9 +217,11 @@ export function App() {
     <div className="layout">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-badge">
-            <Cpu size={18} />
-          </span>
+          <img
+            src={logoUrl}
+            alt="WinSight"
+            style={{ width: 28, height: 28, borderRadius: 7, objectFit: 'contain' }}
+          />
           <span>WinSight</span>
         </div>
 

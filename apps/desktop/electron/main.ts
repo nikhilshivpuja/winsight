@@ -31,6 +31,12 @@ function createWindow(): BrowserWindow {
     minWidth: 860,
     minHeight: 620,
     title: 'WinSight',
+    icon: path.join(
+      __dirname,
+      '..',
+      'assets',
+      process.platform === 'win32' ? 'icon.ico' : 'icon.png',
+    ),
     backgroundColor: '#0f172a',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

@@ -27,7 +27,8 @@ $shortcut.TargetPath = $electronExe
 $shortcut.Arguments = "`"$appDir`""
 $shortcut.WorkingDirectory = $appDir
 $shortcut.Description = 'WinSight — Windows Diagnostic Detective'
-$shortcut.IconLocation = "$electronExe,0"
+$iconPath = Join-Path $appDir 'assets\icon.ico'
+$shortcut.IconLocation = if (Test-Path $iconPath) { $iconPath } else { "$electronExe,0" }
 $shortcut.Save()
 
 Write-Output "Created shortcut: $shortcutPath -> $electronExe `"$appDir`""
