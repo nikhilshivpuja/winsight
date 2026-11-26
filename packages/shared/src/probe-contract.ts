@@ -14,7 +14,8 @@ export type ProbeId =
   | 'wake_timers'
   | 'live_performance'
   | 'boot_performance'
-  | 'app_device_crashes';
+  | 'app_device_crashes'
+  | 'predictive_health';
 
 export type EventLevel = 'critical' | 'error' | 'warning' | 'info';
 
@@ -156,5 +157,11 @@ export const PROBE_CATALOG: Record<ProbeId, ProbeDefinition> = {
     title: 'Application, GPU & Driver Crash Logs',
     requiresAdmin: false,
     adminReason: 'Application and PnP driver events are readable normally.',
+  },
+  predictive_health: {
+    id: 'predictive_health',
+    title: 'Predictive Hardware, Storage & Driver Health Scan',
+    requiresAdmin: false,
+    adminReason: 'Scans WHEA, disk/NVMe, GPU TDR, thermal, and SMART indicators.',
   },
 };

@@ -6,6 +6,7 @@ import type {
   AppSettings,
   AuditRecord,
   DiagnosisResponse,
+  EarlyWarning,
   FlightRecorderSnapshot,
 } from '@winsight/shared';
 
@@ -20,6 +21,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     apiKey: '',
   },
   trayCollectorEnabled: false,
+  startMinimizedOnBoot: false,
   feedbackEmail: 'feedback@winsight.local',
   auditRetentionDays: 14,
 };
@@ -36,6 +38,7 @@ interface StoredSettingsFile {
     encryptedApiKey?: string;
   };
   trayCollectorEnabled: boolean;
+  startMinimizedOnBoot?: boolean;
   feedbackEmail: string;
   auditRetentionDays: number;
 }
@@ -102,6 +105,14 @@ export class WinSightStorage {
         captured_at TEXT NOT NULL,
         snapshot_json TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS early_warnings (
+        id TEXT PRIMARY KEY,
+        rule_id TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        dismissed_until TEXT,
+        payload_json TEXT NOT NULL
+      );
     `);
     await this.flushDb();
   }
@@ -127,6 +138,7 @@ export class WinSightStorage {
           apiKey: decryptSecret(parsed.search.encryptedApiKey),
         },
         trayCollectorEnabled: Boolean(parsed.trayCollectorEnabled),
+        startMinimizedOnBoot: Boolean(parsed.startMinimizedOnBoot),
         feedbackEmail: parsed.feedbackEmail || DEFAULT_SETTINGS.feedbackEmail,
         auditRetentionDays: parsed.auditRetentionDays || 14,
       };
@@ -148,6 +160,7 @@ export class WinSightStorage {
         encryptedApiKey: encryptSecret(settings.search.apiKey),
       },
       trayCollectorEnabled: settings.trayCollectorEnabled,
+      startMinimizedOnBoot: settings.startMinimizedOnBoot,
       feedbackEmail: settings.feedbackEmail,
       auditRetentionDays: settings.auditRetentionDays,
     };
@@ -226,7 +239,88 @@ export class WinSightStorage {
   async clearHistory(): Promise<void> {
     this.db.run(`DELETE FROM audit_logs`);
     this.db.run(`DELETE FROM diagnoses`);
+    this.db.run(`DELETE FROM early_warnings`);
     await this.flushDb();
+  }
+
+  async upsertEarlyWarnings(warnings: EarlyWarning[]): Promise<void> {
+    for (const warning of warnings) {
+      this.db.run(
+        `INSERT OR REPLACE INTO early_warnings (id, rule_id, severity, last_seen_at, dismissed_until, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          warning.id,
+          warning.ruleId,
+          warning.severity,
+          warning.lastSeenAt,
+          warning.dismissedUntil ?? null,
+          JSON.stringify(warning),
+        ],
+      );
+    }
+    if (warnings.length > 0) {
+      await this.flushDb();
+    }
+  }
+
+  listEarlyWarnings(includeDismissed = false): EarlyWarning[] {
+    const stmt = this.db.prepare(
+      `SELECT payload_json FROM early_warnings ORDER BY last_seen_at DESC`,
+    );
+    const nowMs = Date.now();
+    const list: EarlyWarning[] = [];
+    while (stmt.step()) {
+      const row = stmt.getAsObject();
+      try {
+        const w = JSON.parse(String(row.payload_json)) as EarlyWarning;
+        if (
+          !includeDismissed &&
+          w.dismissedUntil &&
+          Date.parse(w.dismissedUntil) > nowMs
+        ) {
+          continue;
+        }
+        list.push(w);
+      } catch {
+        // ignore malformed rows
+      }
+    }
+    stmt.free();
+
+    const rank: Record<EarlyWarning['severity'], number> = {
+      critical: 0,
+      high: 1,
+      medium: 2,
+    };
+    return list.sort((a, b) => rank[a.severity] - rank[b.severity]);
+  }
+
+  getEarlyWarningById(warningId: string): EarlyWarning | null {
+    const stmt = this.db.prepare(`SELECT payload_json FROM early_warnings WHERE id = ?`);
+    stmt.bind([warningId]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const row = stmt.getAsObject();
+    stmt.free();
+    try {
+      return JSON.parse(String(row.payload_json)) as EarlyWarning;
+    } catch {
+      return null;
+    }
+  }
+
+  async dismissEarlyWarning(warningId: string, snoozeHours = 24): Promise<void> {
+    const existing = this.getEarlyWarningById(warningId);
+    if (!existing) return;
+
+    const updated: EarlyWarning = {
+      ...existing,
+      status: 'dismissed',
+      dismissedUntil: new Date(Date.now() + snoozeHours * 3_600_000).toISOString(),
+    };
+    await this.upsertEarlyWarnings([updated]);
   }
 
   async saveFlightSnapshot(snapshot: FlightRecorderSnapshot): Promise<void> {

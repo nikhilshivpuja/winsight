@@ -18,6 +18,12 @@ const bridge: PlatformBridge = {
   getFlightRecorderStatus: () => ipcRenderer.invoke('winsight:getFlightRecorderStatus'),
   setTrayCollectorEnabled: (enabled: boolean) =>
     ipcRenderer.invoke('winsight:setTrayCollectorEnabled', enabled),
+  listEarlyWarnings: () => ipcRenderer.invoke('winsight:listEarlyWarnings'),
+  dismissEarlyWarning: (warningId: string, snoozeHours?: number) =>
+    ipcRenderer.invoke('winsight:dismissEarlyWarning', warningId, snoozeHours),
+  runPredictiveScanNow: () => ipcRenderer.invoke('winsight:runPredictiveScanNow'),
+  investigateEarlyWarning: (warningId: string) =>
+    ipcRenderer.invoke('winsight:investigateEarlyWarning', warningId),
   openExternalUrl: (url: string) => ipcRenderer.invoke('winsight:openExternalUrl', url),
   testLlmConnection: (config: LlmConfig) =>
     ipcRenderer.invoke('winsight:testLlmConnection', config),

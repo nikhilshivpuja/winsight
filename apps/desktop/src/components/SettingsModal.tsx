@@ -202,11 +202,31 @@ export function SettingsModal({
               type="checkbox"
               checked={draft.trayCollectorEnabled}
               onChange={(e) =>
-                setDraft((prev) => ({ ...prev, trayCollectorEnabled: e.target.checked }))
+                setDraft((prev) => ({
+                  ...prev,
+                  trayCollectorEnabled: e.target.checked,
+                  startMinimizedOnBoot: e.target.checked ? prev.startMinimizedOnBoot : false,
+                }))
               }
             />
             <span>
-              Enable Opt-In Tray Flight Recorder (samples CPU/RAM/Disk every 60s for &ldquo;why was it slow earlier?&rdquo;)
+              Enable Opt-In Tray Flight Recorder &amp; Predictive Watchdog (samples every 60s + scans for early failure signs locally with zero AI cost)
+            </span>
+          </label>
+        </div>
+
+        <div className="field" style={{ paddingLeft: 24, opacity: draft.trayCollectorEnabled ? 1 : 0.5 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text)', cursor: draft.trayCollectorEnabled ? 'pointer' : 'not-allowed' }}>
+            <input
+              type="checkbox"
+              disabled={!draft.trayCollectorEnabled}
+              checked={draft.startMinimizedOnBoot}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, startMinimizedOnBoot: e.target.checked }))
+              }
+            />
+            <span>
+              Start quietly in System Tray when Windows boots
             </span>
           </label>
         </div>

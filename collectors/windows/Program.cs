@@ -90,7 +90,8 @@ internal static class Program
             new WakeTimersProbe(),
             new LivePerformanceProbe(),
             new BootPerformanceProbe(),
-            new AppDeviceCrashesProbe()
+            new AppDeviceCrashesProbe(),
+            new PredictiveHealthProbe()
         ];
 
         return probes.ToDictionary(p => p.ProbeId, StringComparer.OrdinalIgnoreCase);

@@ -12,6 +12,7 @@ const baseSettings: AppSettings = {
     provider: 'openrouter_online',
   },
   trayCollectorEnabled: false,
+  startMinimizedOnBoot: false,
   feedbackEmail: 'feedback@example.com',
   auditRetentionDays: 14,
 };

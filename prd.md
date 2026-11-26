@@ -51,6 +51,21 @@ When an everyday user’s laptop restarts unexpectedly, drains battery in a back
   1. Tell the user clearly: *"WinSight doesn't have a diagnostic sensor for this yet—we'll build it soon."*
   2. Offer a **`Request This Check via Email`** action that opens a pre-filled, sanitized `mailto:` draft containing **only** the generic missing probe/topic and Windows OS edition/version—never personal logs or identifiers.
 
+### 3.4 Proactive & Predictive Early-Warning Watchdog
+When the opt-in Tray Flight Recorder is enabled (and optionally configured to start minimized at Windows login via `--tray-only`), WinSight runs a **zero-LLM-cost local predictive watchdog** every 5 minutes:
+- **Deterministic Signature Matching:** Compares Flight Recorder resource trends and `predictive_health` probe deltas against a curated local catalog of known pre-failure signatures:
+  - `whea_hardware_errors`: Repeating `WHEA-Logger` (`17`, `18`, `19`, `47`) corrected hardware/PCIe/CPU cache errors.
+  - `storage_smart_or_io`: WMI SMART `PredictFailure = true` or repeating `stornvme` / `disk` / `ntfs` reset/bad-block events (`7`, `11`, `51`, `129`, `153`, `154`).
+  - `gpu_tdr_instability`: Repeated `Display 4101` driver resets or new `LiveKernelReports` watchdog dumps.
+  - `sustained_thermal_throttling`: Sustained thermal/clock throttling across Flight Recorder snapshots or `Kernel-Processor-Power 37` events.
+  - `disk_saturation_trend`: Sustained `>= 90%` disk busy saturation across consecutive snapshots.
+  - `memory_creep_leak`: Monotonic RAM growth on a non-browser background process across Flight Recorder history.
+  - `repeated_abrupt_power_loss`: Multiple `Kernel-Power 41` (`BugcheckCode=0`) events within 7 days.
+- **Anti-Fatigue & Cost Mitigations:**
+  - Never calls an LLM in the background; AI + web grounding only runs if the user clicks **"Investigate with AI"** on a warning.
+  - Enforces minimum repeat thresholds (never alerts on a single transient blip, except hardware SMART `PredictFailure`) and 24-hour per-rule cooldown/dismissal.
+  - Surfaces alerts calmly via Windows Toast notification and an **Early Warnings** inbox card inside WinSight.
+
 ---
 
 ## 4. Permission & UAC Model

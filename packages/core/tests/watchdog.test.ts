@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+import type { CollectorResponse, EarlyWarning, FlightRecorderSnapshot } from '@winsight/shared';
+import {
+  evaluatePredictiveSignals,
+  mergeAndFilterWatchdogWarnings,
+} from '../src/index.js';
+
+function makeSnap(
+  idx: number,
+  overrides: Partial<FlightRecorderSnapshot> = {},
+): FlightRecorderSnapshot {
+  return {
+    capturedAt: new Date(Date.UTC(2026, 10, 26, 10, idx)).toISOString(),
+    cpuPercent: 25,
+    memoryUsedPercent: 60,
+    diskActivePercent: 10,
+    onBattery: false,
+    thermalThrottling: false,
+    topProcesses: [{ name: 'AppHelper', pid: 100, cpuPercent: 5, memoryMb: 300 }],
+    ...overrides,
+  };
+}
+
+describe('evaluatePredictiveSignals', () => {
+  it('ignores single transient blips without raising false alarms', () => {
+    const snapshots = [
+      makeSnap(0, { diskActivePercent: 95, thermalThrottling: true }),
+      makeSnap(1),
+      makeSnap(2),
+    ];
+    const collectorResponse: CollectorResponse = {
+      schemaVersion: '1.0',
+      os: 'windows',
+      osVersion: 'Windows 11',
+      machineContext: {},
+      collectedAt: new Date().toISOString(),
+      elevated: false,
+      results: [
+        {
+          probeId: 'predictive_health',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 10,
+          summary: { smartPredictFailure: false, kernelPower41Count7d: 1 },
+          events: [
+            {
+              id: '1',
+              timestamp: new Date().toISOString(),
+              source: 'WHEA-Logger',
+              channel: 'System',
+              eventId: 17,
+              level: 'warning',
+              message: 'Single corrected hardware warning',
+            },
+          ],
+        },
+      ],
+    };
+
+    const candidates = evaluatePredictiveSignals({ snapshots, collectorResponse });
+    expect(candidates).toHaveLength(0);
+  });
+
+  it('detects repeating WHEA errors, SMART failure, thermal throttling, disk saturation, and memory leaks', () => {
+    const snapshots = Array.from({ length: 8 }, (_, idx) =>
+      makeSnap(idx, {
+        diskActivePercent: 94,
+        thermalThrottling: true,
+        memoryUsedPercent: 85,
+        topProcesses: [{ name: 'LeakyService', pid: 222, cpuPercent: 12, memoryMb: 300 + idx * 90 }],
+      }),
+    );
+
+    const collectorResponse: CollectorResponse = {
+      schemaVersion: '1.0',
+      os: 'windows',
+      osVersion: 'Windows 11',
+      machineContext: {},
+      collectedAt: new Date().toISOString(),
+      elevated: false,
+      results: [
+        {
+          probeId: 'predictive_health',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 12,
+          summary: { smartPredictFailure: true, kernelPower41Count7d: 2 },
+          events: [
+            { id: 'w1', timestamp: '2026-11-26T09:00:00Z', source: 'WHEA-Logger', channel: 'System', eventId: 17, level: 'warning', message: 'PCIe error' },
+            { id: 'w2', timestamp: '2026-11-26T09:05:00Z', source: 'WHEA-Logger', channel: 'System', eventId: 17, level: 'warning', message: 'PCIe error' },
+            { id: 'w3', timestamp: '2026-11-26T09:10:00Z', source: 'WHEA-Logger', channel: 'System', eventId: 17, level: 'warning', message: 'PCIe error' },
+          ],
+        },
+      ],
+    };
+
+    const rules = evaluatePredictiveSignals({ snapshots, collectorResponse }).map((c) => c.ruleId);
+    expect(rules).toContain('disk_saturation_trend');
+    expect(rules).toContain('memory_creep_leak');
+    expect(rules).toContain('sustained_thermal_throttling');
+    expect(rules).toContain('storage_smart_or_io');
+    expect(rules).toContain('whea_hardware_errors');
+    expect(rules).toContain('repeated_abrupt_power_loss');
+  });
+
+  it('respects 24h cooldown and snooze dismissals', () => {
+    const now = new Date('2026-11-26T15:00:00Z');
+    const candidates = evaluatePredictiveSignals({
+      snapshots: Array.from({ length: 5 }, (_, i) => makeSnap(i, { diskActivePercent: 96 })),
+    });
+
+    const first = mergeAndFilterWatchdogWarnings(candidates, [], now);
+    expect(first.toNotify).toHaveLength(1);
+
+    // Within 24h cooldown: still active in upserts, but no duplicate toast notification
+    const second = mergeAndFilterWatchdogWarnings(
+      candidates,
+      first.upserts,
+      new Date('2026-11-26T16:00:00Z'),
+    );
+    expect(second.upserts).toHaveLength(1);
+    expect(second.toNotify).toHaveLength(0);
+
+    // Dismissed until tomorrow: suppressed completely
+    const dismissed: EarlyWarning[] = [
+      { ...first.upserts[0], dismissedUntil: '2026-11-27T15:00:00Z', status: 'dismissed' },
+    ];
+    const third = mergeAndFilterWatchdogWarnings(candidates, dismissed, new Date('2026-11-26T18:00:00Z'));
+    expect(third.upserts).toHaveLength(0);
+    expect(third.toNotify).toHaveLength(0);
+  });
+});

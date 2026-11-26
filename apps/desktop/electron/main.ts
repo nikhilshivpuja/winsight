@@ -20,7 +20,11 @@ let mainWindow: BrowserWindow | null = null;
 const storage = new WinSightStorage();
 let trayRecorder: TrayFlightRecorder;
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return mainWindow;
+  }
+
   mainWindow = new BrowserWindow({
     width: 1120,
     height: 780,
@@ -48,6 +52,23 @@ function createWindow(): void {
       event.preventDefault();
       mainWindow?.hide();
     }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  return mainWindow;
+}
+
+function syncLoginStartup(settings: AppSettings): void {
+  if (process.platform !== 'win32') return;
+  const openAtLogin = Boolean(settings.trayCollectorEnabled && settings.startMinimizedOnBoot);
+  const args = app.isPackaged ? ['--tray-only'] : [app.getAppPath(), '--tray-only'];
+  app.setLoginItemSettings({
+    openAtLogin,
+    path: process.execPath,
+    args,
   });
 }
 
@@ -105,6 +126,7 @@ function registerIpc(): void {
   ipcMain.handle('winsight:saveSettings', async (_event, next: AppSettings) => {
     const saved = await storage.saveSettings(next);
     await trayRecorder.setEnabled(saved.trayCollectorEnabled);
+    syncLoginStartup(saved);
     return saved;
   });
 
@@ -188,8 +210,55 @@ function registerIpc(): void {
   ipcMain.handle('winsight:setTrayCollectorEnabled', async (_event, enabled: boolean) => {
     const settings = await storage.getSettings();
     const active = await trayRecorder.setEnabled(enabled);
-    await storage.saveSettings({ ...settings, trayCollectorEnabled: active });
+    const updated = await storage.saveSettings({ ...settings, trayCollectorEnabled: active });
+    syncLoginStartup(updated);
     return active;
+  });
+
+  ipcMain.handle('winsight:listEarlyWarnings', () => storage.listEarlyWarnings(false));
+
+  ipcMain.handle(
+    'winsight:dismissEarlyWarning',
+    (_event, warningId: string, snoozeHours = 24) =>
+      storage.dismissEarlyWarning(warningId, snoozeHours),
+  );
+
+  ipcMain.handle('winsight:runPredictiveScanNow', () =>
+    trayRecorder.runPredictiveScanNow(),
+  );
+
+  ipcMain.handle('winsight:investigateEarlyWarning', async (_event, warningId: string) => {
+    const warning = storage.getEarlyWarningById(warningId);
+    if (!warning) {
+      throw new Error('Early warning record not found.');
+    }
+
+    const settings = await storage.getSettings();
+    const id = crypto.randomUUID();
+    const auditId = crypto.randomUUID();
+    const baseTriage = triageQuestion(warning.suggestedQuestion);
+    const probes = Array.from(new Set([...baseTriage.probes, 'predictive_health'])) as typeof baseTriage.probes;
+
+    let collectorResponse = await runWindowsCollector(
+      {
+        probes,
+        windowHours: Math.max(baseTriage.windowHours, 48),
+      },
+      false,
+    );
+    collectorResponse = attachFlightRecorderContext(collectorResponse, 48);
+
+    const { diagnosis, audit } = await runDiagnosticPipeline({
+      id,
+      auditId,
+      question: warning.suggestedQuestion,
+      triage: { ...baseTriage, probes },
+      collectorResponse,
+      settings,
+    });
+
+    await storage.saveDiagnosis(diagnosis, audit, settings.auditRetentionDays);
+    return diagnosis;
   });
 
   ipcMain.handle('winsight:openExternalUrl', async (_event, rawUrl: string) => {
@@ -204,10 +273,11 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(async () => {
+  app.setAppUserModelId('com.winsight.desktop');
   await storage.init();
   trayRecorder = new TrayFlightRecorder(
     storage,
-    () => mainWindow,
+    () => createWindow(),
     () => undefined,
   );
 
@@ -215,9 +285,14 @@ app.whenReady().then(async () => {
   if (settings.trayCollectorEnabled) {
     await trayRecorder.setEnabled(true);
   }
+  syncLoginStartup(settings);
 
   registerIpc();
-  createWindow();
+  const startInTrayOnly =
+    process.argv.includes('--tray-only') && settings.trayCollectorEnabled;
+  if (!startInTrayOnly) {
+    createWindow();
+  }
 });
 
 app.on('window-all-closed', () => {

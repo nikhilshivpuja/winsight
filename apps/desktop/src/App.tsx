@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Cpu, Loader2, Send, Settings } from 'lucide-react';
-import type { AppSettings, DiagnosisResponse, TriageDecision } from '@winsight/shared';
+import { Activity, Cpu, Loader2, Radar, Send, Settings } from 'lucide-react';
+import type {
+  AppSettings,
+  DiagnosisResponse,
+  EarlyWarning,
+  TriageDecision,
+} from '@winsight/shared';
 import { getPlatformBridge } from './bridge';
 import { DiagnosisCard } from './components/DiagnosisCard';
+import { EarlyWarningsPanel } from './components/EarlyWarningsPanel';
 import { PermissionCard } from './components/PermissionCard';
 import { SettingsModal } from './components/SettingsModal';
 
@@ -39,6 +45,8 @@ export function App() {
 
   const [history, setHistory] = useState<DiagnosisResponse[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<EarlyWarning[]>([]);
+  const [scanningHealth, setScanningHealth] = useState(false);
   const [flightStatus, setFlightStatus] = useState<{
     enabled: boolean;
     snapshotCount: number;
@@ -46,13 +54,15 @@ export function App() {
 
   async function refreshState() {
     const bridge = getPlatformBridge();
-    const [loadedSettings, recent, flight] = await Promise.all([
+    const [loadedSettings, recent, flight, activeWarnings] = await Promise.all([
       bridge.getSettings(),
       bridge.listRecentDiagnoses(25),
       bridge.getFlightRecorderStatus(),
+      bridge.listEarlyWarnings(),
     ]);
     setSettings(loadedSettings);
     setHistory(recent);
+    setWarnings(activeWarnings);
     if (recent.length > 0 && !selectedId) {
       setSelectedId(recent[0].id);
     }
@@ -67,6 +77,11 @@ export function App() {
 
   useEffect(() => {
     void refreshState();
+    const onFocus = () => {
+      void getPlatformBridge().listEarlyWarnings().then(setWarnings).catch(() => undefined);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, []);
 
   useEffect(() => {
@@ -139,6 +154,42 @@ export function App() {
     }
   }
 
+  async function handleRunHealthScan() {
+    if (scanningHealth || busy) return;
+    setScanningHealth(true);
+    setError(null);
+    try {
+      const next = await getPlatformBridge().runPredictiveScanNow();
+      setWarnings(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Predictive health scan failed.');
+    } finally {
+      setScanningHealth(false);
+    }
+  }
+
+  async function handleInvestigateWarning(warning: EarlyWarning) {
+    if (busy) return;
+    setBusy(true);
+    setRunningQuestion(warning.suggestedQuestion);
+    setError(null);
+    try {
+      const diagnosis = await getPlatformBridge().investigateEarlyWarning(warning.id);
+      setHistory((prev) => [diagnosis, ...prev]);
+      setSelectedId(diagnosis.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to investigate early warning.');
+    } finally {
+      setBusy(false);
+      setRunningQuestion(null);
+    }
+  }
+
+  async function handleDismissWarning(warningId: string) {
+    await getPlatformBridge().dismissEarlyWarning(warningId, 24);
+    setWarnings((prev) => prev.filter((w) => w.id !== warningId));
+  }
+
   const activeDiagnosis = history.find((item) => item.id === selectedId) ?? history[0] ?? null;
 
   return (
@@ -195,13 +246,31 @@ export function App() {
             )}
           </div>
 
-          <button className="btn" onClick={() => setShowSettings(true)}>
-            <Settings size={15} />
-            Settings
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              className="btn"
+              disabled={scanningHealth || busy}
+              onClick={() => void handleRunHealthScan()}
+              title="Run zero-AI-cost predictive check for WHEA, SMART/disk, GPU TDR, and throttling warnings"
+            >
+              <Radar size={15} className={scanningHealth ? 'spin' : ''} />
+              {scanningHealth ? 'Scanning...' : 'Health Scan'}
+            </button>
+            <button className="btn" onClick={() => setShowSettings(true)}>
+              <Settings size={15} />
+              Settings
+            </button>
+          </div>
         </header>
 
         <main className="content">
+          <EarlyWarningsPanel
+            warnings={warnings}
+            busy={busy}
+            onInvestigate={(w) => void handleInvestigateWarning(w)}
+            onDismiss={(id) => void handleDismissWarning(id)}
+          />
+
           <div className="hero">
             <h1>Ask your Windows PC what happened.</h1>
             <p>
@@ -297,6 +366,7 @@ export function App() {
           }}
           onClearedHistory={() => {
             setHistory([]);
+            setWarnings([]);
             setSelectedId(null);
           }}
         />

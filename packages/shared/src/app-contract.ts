@@ -29,8 +29,37 @@ export interface AppSettings {
   llm: LlmConfig;
   search: SearchConfig;
   trayCollectorEnabled: boolean;
+  startMinimizedOnBoot: boolean;
   feedbackEmail: string;
   auditRetentionDays: number;
+}
+
+export type PredictiveRuleId =
+  | 'whea_hardware_errors'
+  | 'storage_smart_or_io'
+  | 'gpu_tdr_instability'
+  | 'sustained_thermal_throttling'
+  | 'disk_saturation_trend'
+  | 'memory_creep_leak'
+  | 'repeated_abrupt_power_loss';
+
+export type WarningSeverity = 'critical' | 'high' | 'medium';
+
+export interface EarlyWarning {
+  id: string;
+  ruleId: PredictiveRuleId;
+  severity: WarningSeverity;
+  title: string;
+  summary: string;
+  predictedRisk: string;
+  recommendedAction: string;
+  suggestedQuestion: string;
+  evidenceSummary: string[];
+  firstSeenAt: string;
+  lastSeenAt: string;
+  lastNotifiedAt?: string;
+  dismissedUntil?: string;
+  status: 'active' | 'dismissed';
 }
 
 export interface TriageDecision {
@@ -128,6 +157,10 @@ export interface PlatformBridge {
     latestSnapshot?: FlightRecorderSnapshot;
   }>;
   setTrayCollectorEnabled(enabled: boolean): Promise<boolean>;
+  listEarlyWarnings(): Promise<EarlyWarning[]>;
+  dismissEarlyWarning(warningId: string, snoozeHours?: number): Promise<void>;
+  runPredictiveScanNow(): Promise<EarlyWarning[]>;
+  investigateEarlyWarning(warningId: string): Promise<DiagnosisResponse>;
   openExternalUrl(url: string): Promise<void>;
   testLlmConnection(config: LlmConfig): Promise<{ ok: boolean; message: string }>;
 }
