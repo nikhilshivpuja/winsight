@@ -146,6 +146,17 @@ export interface RunDiagnosisInput {
   allowElevation: boolean;
 }
 
+export interface DeepDiveInput {
+  diagnosisId: string;
+  completedSteps?: string[];
+  followUpNote?: string;
+}
+
+export interface AppLogsSnapshot {
+  logPath: string;
+  content: string;
+}
+
 /**
  * Thin cross-platform UI bridge.
  * Electron implements this over IPC; future Tauri/Rust replaces only this adapter.
@@ -155,7 +166,7 @@ export interface PlatformBridge {
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   triageQuestion(question: string): Promise<TriageDecision>;
   runDiagnosis(input: RunDiagnosisInput): Promise<DiagnosisResponse>;
-  runDeepDiveDiagnosis(diagnosisId: string): Promise<DiagnosisResponse>;
+  runDeepDiveDiagnosis(input: DeepDiveInput): Promise<DiagnosisResponse>;
   getAuditRecord(auditId: string): Promise<AuditRecord | null>;
   listRecentDiagnoses(limit?: number): Promise<DiagnosisResponse[]>;
   clearDiagnosticHistory(): Promise<void>;
@@ -171,4 +182,6 @@ export interface PlatformBridge {
   investigateEarlyWarning(warningId: string): Promise<DiagnosisResponse>;
   openExternalUrl(url: string): Promise<void>;
   testLlmConnection(config: LlmConfig): Promise<{ ok: boolean; message: string }>;
+  getAppLogs(): Promise<AppLogsSnapshot>;
+  openAppLogsFolder(): Promise<void>;
 }

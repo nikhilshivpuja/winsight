@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, ExternalLink, Mail, ShieldCheck, Sparkles } from 'lucide-react';
-import type { AuditRecord, DiagnosisResponse } from '@winsight/shared';
+import type { AuditRecord, DeepDiveInput, DiagnosisResponse } from '@winsight/shared';
 import { getPlatformBridge } from '../bridge';
 
 interface Props {
   diagnosis: DiagnosisResponse;
   busy?: boolean;
-  onDiveDeeper?: (diagnosis: DiagnosisResponse) => void;
+  onDiveDeeper?: (input: DeepDiveInput) => void;
 }
 
 export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) {
@@ -14,6 +14,21 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
   const [activeTab, setActiveTab] = useState<'local' | 'web' | 'audit'>('local');
   const [audit, setAudit] = useState<AuditRecord | null>(null);
   const [auditView, setAuditView] = useState<'post' | 'pre'>('post');
+  const [completedSteps, setCompletedSteps] = useState<string[]>([]);
+  const [followUpNote, setFollowUpNote] = useState('');
+
+  useEffect(() => {
+    setCompletedSteps([]);
+    setFollowUpNote('');
+    setAudit(null);
+    setActiveTab('local');
+  }, [diagnosis.id]);
+
+  function toggleCompletedStep(title: string) {
+    setCompletedSteps((prev) =>
+      prev.includes(title) ? prev.filter((item) => item !== title) : [...prev, title],
+    );
+  }
 
   async function openAudit() {
     setActiveTab('audit');
@@ -71,33 +86,118 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
           <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase' }}>
             Recommended Next Steps (Read-Only Advice)
           </div>
-          {diagnosis.nextSteps.map((step, idx) => (
-            <div key={idx} className="step-item">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <strong>{step.title}</strong>
-                <span className={`badge ${step.risk.split(' ')[0]}`}>{step.risk}</span>
-              </div>
-              <p style={{ margin: '6px 0', fontSize: '0.86rem', lineHeight: 1.45 }}>
-                {step.instructions}
-              </p>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: '0.78rem', color: 'var(--muted)' }}>
-                <span>Risk note: {step.riskNote}</span>
-                {step.sourceUrl && (
-                  <button
-                    className="link-btn"
-                    onClick={() => void getPlatformBridge().openExternalUrl(step.sourceUrl!)}
+          {diagnosis.nextSteps.map((step, idx) => {
+            const isDone = completedSteps.includes(step.title);
+            return (
+              <div
+                key={idx}
+                className="step-item"
+                style={{ opacity: isDone ? 0.72 : 1 }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      cursor: onDiveDeeper ? 'pointer' : 'default',
+                      textDecoration: isDone ? 'line-through' : 'none',
+                    }}
                   >
-                    {step.sourceLabel || 'Source'} <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
-                  </button>
-                )}
+                    {onDiveDeeper && (
+                      <input
+                        type="checkbox"
+                        checked={isDone}
+                        disabled={busy}
+                        onChange={() => toggleCompletedStep(step.title)}
+                        title="Mark this step as already tried before running a 2-pass follow-up"
+                      />
+                    )}
+                    <strong>{step.title}</strong>
+                  </label>
+                  <span className={`badge ${step.risk.split(' ')[0]}`}>{step.risk}</span>
+                </div>
+                <p style={{ margin: '6px 0', fontSize: '0.86rem', lineHeight: 1.45 }}>
+                  {step.instructions}
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: '0.78rem', color: 'var(--muted)' }}>
+                  <span>Risk note: {step.riskNote}</span>
+                  {step.sourceUrl && (
+                    <button
+                      className="link-btn"
+                      onClick={() => void getPlatformBridge().openExternalUrl(step.sourceUrl!)}
+                    >
+                      {step.sourceLabel || 'Source'} <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {!diagnosis.missingProbe && (
         <div style={{ marginTop: 14 }}>
+          {onDiveDeeper &&
+            (diagnosis.groundingMode !== 'deep_2pass' ||
+              completedSteps.length > 0 ||
+              followUpNote.trim().length > 0) && (
+              <div
+                style={{
+                  marginBottom: 10,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                  background: 'rgba(15, 23, 42, 0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                    {completedSteps.length > 0
+                      ? `${completedSteps.length} step${completedSteps.length === 1 ? '' : 's'} marked done (won't be repeated)`
+                      : 'Check off tried steps above or add what is still happening for a deeper 2-pass follow-up:'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    className="input"
+                    style={{ flex: '1 1 240px', padding: '8px 10px', fontSize: '0.85rem' }}
+                    placeholder="Optional: what still happens after trying those steps?"
+                    value={followUpNote}
+                    disabled={busy}
+                    onChange={(e) => setFollowUpNote(e.target.value)}
+                  />
+                  <button
+                    className={
+                      diagnosis.confidence !== 'Confirmed' ||
+                      completedSteps.length > 0 ||
+                      followUpNote.trim().length > 0
+                        ? 'btn btn-primary'
+                        : 'btn'
+                    }
+                    disabled={busy}
+                    onClick={() =>
+                      onDiveDeeper({
+                        diagnosisId: diagnosis.id,
+                        completedSteps: completedSteps.length > 0 ? completedSteps : undefined,
+                        followUpNote: followUpNote.trim() || undefined,
+                      })
+                    }
+                    title="Run a 2-pass neutral AI query plan and fresh web search using the already collected logs"
+                  >
+                    <Sparkles size={15} />
+                    {diagnosis.groundingMode === 'deep_2pass'
+                      ? 'Follow up with AI (2-pass)'
+                      : 'Dive deeper with AI (2-pass search)'}
+                  </button>
+                </div>
+              </div>
+            )}
+
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <button
               className="btn"
@@ -107,18 +207,6 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
               {showReceipts ? 'Hide Receipts & Data Inspector' : 'Inspect Local Receipts & Sent Data'}
               {showReceipts ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
-
-            {onDiveDeeper && diagnosis.groundingMode !== 'deep_2pass' && (
-              <button
-                className={diagnosis.confidence === 'Confirmed' ? 'btn' : 'btn btn-primary'}
-                disabled={busy}
-                onClick={() => onDiveDeeper(diagnosis)}
-                title="Run a 2-pass neutral AI query plan and fresh web search using the already collected logs"
-              >
-                <Sparkles size={15} />
-                Dive deeper with AI (2-pass search)
-              </button>
-            )}
           </div>
 
           {showReceipts && (

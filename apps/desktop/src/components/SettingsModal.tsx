@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Trash2, X } from 'lucide-react';
-import type { AppSettings, LlmProviderType, SearchProviderType } from '@winsight/shared';
+import { FileText, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react';
+import type { AppLogsSnapshot, AppSettings, LlmProviderType, SearchProviderType } from '@winsight/shared';
 import { getPlatformBridge } from '../bridge';
 
 interface Props {
@@ -29,6 +29,18 @@ export function SettingsModal({
   const [draft, setDraft] = useState<AppSettings>(initialSettings);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  const [appLogs, setAppLogs] = useState<AppLogsSnapshot | null>(null);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+
+  async function handleLoadLogs() {
+    setLoadingLogs(true);
+    try {
+      const snap = await getPlatformBridge().getAppLogs();
+      setAppLogs(snap);
+    } finally {
+      setLoadingLogs(false);
+    }
+  }
 
   function updateProvider(provider: LlmProviderType) {
     setDraft((prev) => ({
@@ -241,6 +253,31 @@ export function SettingsModal({
             value={draft.feedbackEmail}
             onChange={(e) => setDraft((prev) => ({ ...prev, feedbackEmail: e.target.value }))}
           />
+        </div>
+
+        <hr style={{ borderColor: 'var(--border)', margin: '16px 0' }} />
+
+        <div className="field">
+          <label>App Self-Check &amp; Diagnostic Logs</label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" disabled={loadingLogs} onClick={() => void handleLoadLogs()}>
+              {loadingLogs ? <RefreshCw size={14} className="spin" /> : <FileText size={14} />}
+              {appLogs ? 'Refresh App Logs' : 'View App Logs'}
+            </button>
+            <button className="btn" onClick={() => void getPlatformBridge().openAppLogsFolder()}>
+              <FolderOpen size={14} /> Open Logs Folder
+            </button>
+          </div>
+          {appLogs && (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: 4 }}>
+                {appLogs.logPath}
+              </div>
+              <div className="code-box" style={{ maxHeight: 160 }}>
+                {appLogs.content}
+              </div>
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 18 }}>

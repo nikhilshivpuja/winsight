@@ -339,4 +339,30 @@ describe('gaming diagnostics triage and verified state filtering', () => {
     expect(parsed.nextSteps).toHaveLength(1);
     expect(parsed.nextSteps[0].title).toBe('Clean install GPU driver');
   });
+
+  it('filters out steps already marked as completed/tried by the user', () => {
+    const raw = JSON.stringify({
+      confidence: 'Likely',
+      bottomLine: 'Still investigating intermittent stutter.',
+      whyItHappened: 'Checking remaining causes.',
+      nextSteps: [
+        {
+          title: 'Clean install GPU driver',
+          instructions: 'Use DDU and reinstall WHQL driver.',
+          risk: 'Needs Restart',
+          riskNote: 'Screen flickers.',
+        },
+        {
+          title: 'Check SSD firmware and thermal throttling',
+          instructions: 'Inspect NVMe temperature and firmware updates.',
+          risk: 'Safe',
+          riskNote: 'Read-only check.',
+        },
+      ],
+    });
+
+    const parsed = parseStructuredDiagnosis(raw, [], {}, ['Clean install GPU driver']);
+    expect(parsed.nextSteps).toHaveLength(1);
+    expect(parsed.nextSteps[0].title).toBe('Check SSD firmware and thermal throttling');
+  });
 });

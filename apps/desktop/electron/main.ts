@@ -4,6 +4,7 @@ import path from 'node:path';
 import type {
   AppSettings,
   CollectorResponse,
+  DeepDiveInput,
   LlmConfig,
   RunDiagnosisInput,
 } from '@winsight/shared';
@@ -14,6 +15,7 @@ import {
   triageQuestion,
 } from '@winsight/core';
 import { runWindowsCollector } from './collector-runner.js';
+import { appLogger } from './logger.js';
 import { WinSightStorage } from './storage.js';
 import { TrayFlightRecorder } from './tray.js';
 
@@ -189,14 +191,19 @@ function registerIpc(): void {
       triage: input.triage,
       collectorResponse,
       settings,
+      onLog: (entry) => {
+        if (entry.level === 'error') appLogger.error(entry.scope, entry.message, entry.meta);
+        else if (entry.level === 'warn') appLogger.warn(entry.scope, entry.message, entry.meta);
+        else appLogger.info(entry.scope, entry.message, entry.meta);
+      },
     });
 
     await storage.saveDiagnosis(diagnosis, audit, settings.auditRetentionDays);
     return diagnosis;
   });
 
-  ipcMain.handle('winsight:runDeepDiveDiagnosis', async (_event, diagnosisId: string) => {
-    const existing = storage.getDiagnosisById(diagnosisId);
+  ipcMain.handle('winsight:runDeepDiveDiagnosis', async (_event, input: DeepDiveInput) => {
+    const existing = storage.getDiagnosisById(input.diagnosisId);
     if (!existing) {
       throw new Error('Original diagnosis record was not found.');
     }
@@ -208,6 +215,12 @@ function registerIpc(): void {
     const settings = await storage.getSettings();
     const collectorResponse = collectorResponseFromAudit(priorAudit);
     const triage = triageQuestion(existing.question);
+    appLogger.info('ipc:deepDive', 'Starting 2-pass follow-up diagnosis from saved snapshot', {
+      playbook: existing.playbook,
+      completedStepsCount: input.completedSteps?.length ?? 0,
+      hasFollowUpNote: Boolean(input.followUpNote?.trim()),
+    });
+
     const { diagnosis, audit } = await runDiagnosticPipeline({
       id: crypto.randomUUID(),
       auditId: crypto.randomUUID(),
@@ -219,6 +232,13 @@ function registerIpc(): void {
       collectorResponse,
       settings,
       deepGrounding: true,
+      completedSteps: input.completedSteps,
+      followUpNote: input.followUpNote,
+      onLog: (entry) => {
+        if (entry.level === 'error') appLogger.error(entry.scope, entry.message, entry.meta);
+        else if (entry.level === 'warn') appLogger.warn(entry.scope, entry.message, entry.meta);
+        else appLogger.info(entry.scope, entry.message, entry.meta);
+      },
     });
 
     await storage.saveDiagnosis(diagnosis, audit, settings.auditRetentionDays);
@@ -308,10 +328,26 @@ function registerIpc(): void {
   ipcMain.handle('winsight:testLlmConnection', (_event, config: LlmConfig) =>
     testLlmConnection(config),
   );
+
+  ipcMain.handle('winsight:getAppLogs', () => appLogger.readTail(220));
+
+  ipcMain.handle('winsight:openAppLogsFolder', async () => {
+    const dir = appLogger.getLogDir();
+    await shell.openPath(dir);
+  });
 }
+
+process.on('uncaughtException', (err) => {
+  appLogger.error('process:uncaughtException', 'Unhandled exception in main process', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  appLogger.error('process:unhandledRejection', 'Unhandled promise rejection in main process', reason);
+});
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.winsight.desktop');
+  appLogger.info('app', 'WinSight starting up', { version: app.getVersion(), packaged: app.isPackaged });
   await storage.init();
   trayRecorder = new TrayFlightRecorder(
     storage,

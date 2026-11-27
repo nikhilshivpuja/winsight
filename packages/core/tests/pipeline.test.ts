@@ -336,6 +336,7 @@ describe('runDiagnosticPipeline', () => {
       redactionCounts: {},
     });
 
+    const logs: string[] = [];
     const deepResult = await runDiagnosticPipeline({
       id: 'diag-step1',
       auditId: 'aud-step1',
@@ -344,9 +345,14 @@ describe('runDiagnosticPipeline', () => {
       collectorResponse: rehydrated,
       settings: baseSettings,
       deepGrounding: true,
+      completedSteps: ['Update BIOS firmware'],
+      followUpNote: 'Still happening after BIOS update when on battery',
+      onLog: (entry) => logs.push(`${entry.level}:${entry.scope}`),
     });
 
     expect(deepResult.diagnosis.groundingMode).toBe('deep_2pass');
+    expect(logs).toContain('info:pipeline:step1');
+    expect(logs).toContain('info:pipeline:llm');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const step1Body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body ?? '{}'));
     const step2Body = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body ?? '{}'));
@@ -354,7 +360,17 @@ describe('runDiagnosticPipeline', () => {
     expect(step1Body.plugins).toBeUndefined();
     expect(step2Body.model).toContain(':online');
 
+    const step1Evidence = JSON.parse(step1Body.messages[1].content);
+    expect(step1Evidence.alreadyCompletedSteps).toEqual(['Update BIOS firmware']);
+    expect(step1Evidence.remainingIssueNote).toBe(
+      'Still happening after BIOS update when on battery',
+    );
+
     const step2UserPrompt = JSON.parse(step2Body.messages[1].content);
+    expect(step2UserPrompt.alreadyCompletedSteps).toEqual(['Update BIOS firmware']);
+    expect(step2UserPrompt.remainingIssueNote).toBe(
+      'Still happening after BIOS update when on battery',
+    );
     expect(step2UserPrompt.targetedSearchHints).toHaveLength(2);
     expect(step2UserPrompt.targetedSearchHints.join(' ')).not.toContain('alex');
     expect(step2UserPrompt.targetedSearchHints.join(' ')).not.toContain('WORK-PC');

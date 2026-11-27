@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
+  DeepDiveInput,
   LlmConfig,
   PlatformBridge,
   RunDiagnosisInput,
@@ -11,8 +12,8 @@ const bridge: PlatformBridge = {
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('winsight:saveSettings', settings),
   triageQuestion: (question: string) => ipcRenderer.invoke('winsight:triageQuestion', question),
   runDiagnosis: (input: RunDiagnosisInput) => ipcRenderer.invoke('winsight:runDiagnosis', input),
-  runDeepDiveDiagnosis: (diagnosisId: string) =>
-    ipcRenderer.invoke('winsight:runDeepDiveDiagnosis', diagnosisId),
+  runDeepDiveDiagnosis: (input: DeepDiveInput) =>
+    ipcRenderer.invoke('winsight:runDeepDiveDiagnosis', input),
   getAuditRecord: (auditId: string) => ipcRenderer.invoke('winsight:getAuditRecord', auditId),
   listRecentDiagnoses: (limit?: number) =>
     ipcRenderer.invoke('winsight:listRecentDiagnoses', limit),
@@ -30,6 +31,8 @@ const bridge: PlatformBridge = {
   openExternalUrl: (url: string) => ipcRenderer.invoke('winsight:openExternalUrl', url),
   testLlmConnection: (config: LlmConfig) =>
     ipcRenderer.invoke('winsight:testLlmConnection', config),
+  getAppLogs: () => ipcRenderer.invoke('winsight:getAppLogs'),
+  openAppLogsFolder: () => ipcRenderer.invoke('winsight:openAppLogsFolder'),
 };
 
 contextBridge.exposeInMainWorld('winsight', bridge);

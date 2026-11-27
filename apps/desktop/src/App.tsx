@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Activity, Loader2, Radar, Send, Settings } from 'lucide-react';
 import type {
   AppSettings,
+  DeepDiveInput,
   DiagnosisResponse,
   EarlyWarning,
   TriageDecision,
@@ -189,13 +190,14 @@ export function App() {
     }
   }
 
-  async function handleDiveDeeper(diagnosis: DiagnosisResponse) {
+  async function handleDiveDeeper(input: DeepDiveInput) {
     if (busy) return;
+    const target = history.find((item) => item.id === input.diagnosisId);
     setError(null);
     setBusy(true);
-    setRunningQuestion(`${diagnosis.question} (2-pass deep search)`);
+    setRunningQuestion(`${target?.question ?? 'Follow-up'} (2-pass deep search)`);
     try {
-      const deeper = await getPlatformBridge().runDeepDiveDiagnosis(diagnosis.id);
+      const deeper = await getPlatformBridge().runDeepDiveDiagnosis(input);
       setHistory((prev) => [deeper, ...prev]);
       setSelectedId(deeper.id);
     } catch (err) {
@@ -386,7 +388,7 @@ export function App() {
             <DiagnosisCard
               diagnosis={activeDiagnosis}
               busy={busy}
-              onDiveDeeper={(d) => void handleDiveDeeper(d)}
+              onDiveDeeper={(req) => void handleDiveDeeper(req)}
             />
           )}
         </main>

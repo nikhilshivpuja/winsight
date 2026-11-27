@@ -6,6 +6,7 @@ import {
   mergeAndFilterWatchdogWarnings,
 } from '@winsight/core';
 import { captureFlightSnapshot, runWindowsCollector } from './collector-runner.js';
+import { appLogger } from './logger.js';
 import type { WinSightStorage } from './storage.js';
 
 const AC_SNAPSHOT_INTERVAL_MS = 60_000;
@@ -64,8 +65,14 @@ export class TrayFlightRecorder {
           skippedAdminChecks.push(warn.trim());
         }
       }
-    } catch {
-      // Trend rules on Flight Recorder snapshots still work even if collector fails
+    } catch (err) {
+      appLogger.warnRateLimited(
+        'tray:predictive-collector',
+        10 * 60_000,
+        'tray:watchdog',
+        'Predictive collector failed; continuing with flight snapshot trend rules',
+        { error: err instanceof Error ? err.message : String(err) },
+      );
     }
 
     const candidates = evaluatePredictiveSignals({
@@ -94,6 +101,8 @@ export class TrayFlightRecorder {
   private start(): void {
     this.running = true;
     this.ensureTray();
+    appLogger.info('tray', 'Flight Recorder & Predictive Watchdog started');
+    let loggedFirstSnapshot = false;
 
     const runSampleAndReschedule = async () => {
       if (!this.running) return;
@@ -101,8 +110,22 @@ export class TrayFlightRecorder {
         const snapshot = await captureFlightSnapshot();
         this.onBattery = snapshot.onBattery;
         await this.storage.saveFlightSnapshot(snapshot);
-      } catch {
-        // Ignore transient sampling errors in background loop
+        if (!loggedFirstSnapshot) {
+          loggedFirstSnapshot = true;
+          appLogger.info('tray:snapshot', 'First background flight snapshot captured', {
+            onBattery: snapshot.onBattery,
+            cpuPercent: snapshot.cpuPercent,
+            memoryUsedPercent: snapshot.memoryUsedPercent,
+          });
+        }
+      } catch (err) {
+        appLogger.warnRateLimited(
+          'tray:snapshot-sample',
+          10 * 60_000,
+          'tray:snapshot',
+          'Background flight snapshot sampling failed',
+          { error: err instanceof Error ? err.message : String(err) },
+        );
       }
 
       if (this.running) {

@@ -9,8 +9,10 @@ import type {
   CollectorResponse,
   FlightRecorderSnapshot,
 } from '@winsight/shared';
+import { appLogger } from './logger.js';
 
 const execFileAsync = promisify(execFile);
+let loggedResolvedTarget = false;
 
 interface CollectorTarget {
   command: string;
@@ -88,6 +90,15 @@ export async function runWindowsCollector(
   ];
 
   try {
+    if (!loggedResolvedTarget) {
+      loggedResolvedTarget = true;
+      appLogger.info('collector', 'Resolved Windows collector executable', {
+        command: path.basename(target.command),
+        isCompiledExe: target.isCompiledExe,
+      });
+    }
+
+    const startedAt = Date.now();
     if (!elevated) {
       await execFileAsync(target.command, probeArgs, {
         windowsHide: true,
@@ -105,7 +116,19 @@ export async function runWindowsCollector(
     }
 
     const rawJson = await fs.readFile(tempOut, 'utf8');
-    return JSON.parse(rawJson) as CollectorResponse;
+    const parsed = JSON.parse(rawJson) as CollectorResponse;
+    appLogger.info('collector', 'Completed collector probe batch', {
+      durationMs: Date.now() - startedAt,
+      elevated,
+      probes: request.probes,
+      partialOrErrorProbes: parsed.results
+        .filter((r) => r.status !== 'ok')
+        .map((r) => `${r.probeId}:${r.status}`),
+    });
+    return parsed;
+  } catch (err) {
+    appLogger.error('collector', 'Collector probe batch failed', err);
+    throw err;
   } finally {
     await fs.unlink(tempOut).catch(() => undefined);
   }

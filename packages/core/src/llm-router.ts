@@ -24,6 +24,8 @@ export interface SearchQueryPlanInput {
   playbook: PlaybookId;
   scrubbed: CollectorResponse;
   machineContext?: MachineContext;
+  completedSteps?: string[];
+  followUpNote?: string;
 }
 
 interface LlmPromptInput {
@@ -33,6 +35,8 @@ interface LlmPromptInput {
   webCitations: WebCitation[];
   useOpenRouterOnline: boolean;
   targetedSearchQueries?: string[];
+  completedSteps?: string[];
+  followUpNote?: string;
 }
 
 const SYSTEM_PROMPT = `You are WinSight, a friendly, transparent Windows diagnostic detective built for everyday laptop and PC users.
@@ -40,7 +44,7 @@ const SYSTEM_PROMPT = `You are WinSight, a friendly, transparent Windows diagnos
 Rules you MUST follow:
 1. Base every claim ONLY on the provided local diagnostic data and trusted web citations. Never invent Event IDs, timestamps, or drivers.
 2. Connect causal clues across logs: pay special attention to "[Pre-Crash -Xs]" events preceding Event 41/6008, Kernel-Power 41 BugcheckCode / SleepInProgress / PowerButtonTimestamp fields, LiveKernelReports dumps, WHEA hardware errors, Display 4101 GPU resets, and verifiedSystemState.
-3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, disabling USB Selective Suspend, toggling HAGS / Hardware-Accelerated GPU Scheduling, toggling Windows Game Mode, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Always identify drives and hardware components (GPUs, monitors/docks, Wi-Fi/Bluetooth/Audio, touchpad/stylus/keyboard, webcam/Windows Hello biometrics, NPU/chipset, card readers/printers, and storage drives) in everyday terms using "verifiedSystemState.hardware", "verifiedSystemState.physicalDisks", and "verifiedSystemState.logicalVolumes" rather than raw IDs like "Disk 1", "PCI\\VEN_...", or "USB\\VID_...".
+3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, disabling USB Selective Suspend, toggling HAGS / Hardware-Accelerated GPU Scheduling, toggling Windows Game Mode, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Always identify drives and hardware components (GPUs, monitors/docks, Wi-Fi/Bluetooth/Audio, touchpad/stylus/keyboard, webcam/Windows Hello biometrics, NPU/chipset, card readers/printers, and storage drives) in everyday terms using "verifiedSystemState.hardware", "verifiedSystemState.physicalDisks", and "verifiedSystemState.logicalVolumes" rather than raw IDs like "Disk 1", "PCI\\VEN_...", or "USB\\VID_...". If "alreadyCompletedSteps" or "remainingIssueNote" is present, briefly acknowledge what the user already tried, NEVER re-recommend any step listed in "alreadyCompletedSteps", and focus "nextSteps" strictly on next-tier or alternative root causes.
 4. Explain in plain English first, without scary jargon. If logs show no clear root cause (e.g. BugcheckCode 0x00000000 with zero pre-crash driver errors), set confidence to "Inconclusive" or "Likely" honestly rather than overclaiming.
 5. STRICT ANTI-SPAM RULE: NEVER recommend downloading third-party "PC Fixer", "Registry Cleaner", or "Driver Updater" installers unless it is from an official hardware/OS vendor (Microsoft, NVIDIA, AMD, Intel, Dell, Lenovo, HP, ASUS) or independently corroborated across trusted community sources.
 6. Every recommended next step MUST include:
@@ -137,6 +141,8 @@ function buildUserPrompt(input: LlmPromptInput): string {
       userQuestion: input.question,
       playbook: input.playbook,
       verifiedSystemState,
+      ...(input.completedSteps?.length ? { alreadyCompletedSteps: input.completedSteps } : {}),
+      ...(input.followUpNote?.trim() ? { remainingIssueNote: input.followUpNote.trim() } : {}),
       ...(input.targetedSearchQueries?.length
         ? { targetedSearchHints: input.targetedSearchQueries }
         : {}),
@@ -168,6 +174,7 @@ function normalizeRisk(val: unknown): RiskLevel {
 export function filterRedundantRecommendations(
   steps: NextStepRecommendation[],
   verifiedState: VerifiedSystemState,
+  completedSteps: string[] = [],
 ): NextStepRecommendation[] {
   return steps.filter((step) => {
     const text = `${step.title} ${step.instructions}`;
@@ -213,14 +220,38 @@ export function filterRedundantRecommendations(
     ) {
       return false;
     }
+    if (completedSteps.length > 0) {
+      const normalizedTitle = normalizeStepTitle(step.title);
+      const alreadyDone = completedSteps.some((done) => {
+        const normDone = normalizeStepTitle(done);
+        return (
+          normDone.length >= 6 &&
+          (normalizedTitle === normDone ||
+            normalizedTitle.includes(normDone) ||
+            normDone.includes(normalizedTitle))
+        );
+      });
+      if (alreadyDone) {
+        return false;
+      }
+    }
     return true;
   });
+}
+
+function normalizeStepTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function parseStructuredDiagnosis(
   rawText: string,
   existingCitations: WebCitation[],
   verifiedState: VerifiedSystemState = {},
+  completedSteps: string[] = [],
 ): LlmDiagnosisOutput {
   const jsonMatch = rawText.match(/\{[\s\S]*\}/);
   if (!jsonMatch) {
@@ -269,7 +300,11 @@ export function parseStructuredDiagnosis(
         }))
       : [];
 
-    const nextSteps = filterRedundantRecommendations(rawNextSteps, verifiedState);
+    const nextSteps = filterRedundantRecommendations(
+      rawNextSteps,
+      verifiedState,
+      completedSteps,
+    );
 
     return {
       confidence: normalizeConfidence(parsed.confidence),
@@ -306,8 +341,9 @@ Rules:
    - "narrowQueries": 1 to 2 specific queries anchored on verified error codes, Event IDs, BugCheck codes, driver/module names, or hardware model strings from the logs.
    - "broadQueries": 1 to 2 neutral symptom queries covering alternative causes (power delivery, firmware/BIOS, driver conflict, OS update, or thermal).
 3. ZERO PII / NO SECRETS: Never include usernames, hostnames, drive letters/paths, registry paths, IP addresses, MAC addresses, serial numbers, or Wi-Fi SSIDs.
-4. Keep every query under 90 characters, plain keywords only (no site: operators or quotes).
-5. Respond ONLY with valid JSON:
+4. FOLLOW-UP CONTEXT: If "alreadyCompletedSteps" or "remainingIssueNote" is present, skip queries for fixes the user already tried and focus queries on remaining symptoms and next-tier root causes.
+5. Keep every query under 90 characters, plain keywords only (no site: operators or quotes).
+6. Respond ONLY with valid JSON:
 {
   "narrowQueries": ["..."],
   "broadQueries": ["..."]
@@ -584,6 +620,8 @@ export async function planDiagnosticSearchQueries(
     playbook: input.playbook,
     osVersion: input.scrubbed.osVersion,
     hardware: input.scrubbed.hardwareProfile,
+    ...(input.completedSteps?.length ? { alreadyCompletedSteps: input.completedSteps } : {}),
+    ...(input.followUpNote?.trim() ? { remainingIssueNote: input.followUpNote.trim() } : {}),
     probeSummaries: input.scrubbed.results.map((r) => ({
       probeId: r.probeId,
       summary: r.summary,
@@ -636,7 +674,7 @@ export async function runLlmDiagnosis(
   }
 
   const verifiedState = extractVerifiedSystemState(input.scrubbed);
-  return parseStructuredDiagnosis(out.text, merged, verifiedState);
+  return parseStructuredDiagnosis(out.text, merged, verifiedState, input.completedSteps ?? []);
 }
 
 export async function testLlmConnection(
