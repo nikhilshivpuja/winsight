@@ -18,6 +18,7 @@ const STARTER_QUESTIONS = [
   'Why did my battery drain overnight while sleeping?',
   'Why is my PC so slow right now?',
   'Why did an app or driver crash after an update?',
+  'Why did my game crash or stutter with DirectX / GPU errors?',
 ];
 
 const LOADING_STAGES = [

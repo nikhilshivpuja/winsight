@@ -4,6 +4,7 @@ export type PlaybookId =
   | 'live_sluggishness'
   | 'app_device_crash'
   | 'storage_usb'
+  | 'gaming_performance'
   | 'missing_probe';
 
 export type ProbeId =
@@ -17,7 +18,8 @@ export type ProbeId =
   | 'boot_performance'
   | 'app_device_crashes'
   | 'predictive_health'
-  | 'storage_usb_health';
+  | 'storage_usb_health'
+  | 'gaming_diagnostics';
 
 export type EventLevel = 'critical' | 'error' | 'warning' | 'info';
 
@@ -199,5 +201,12 @@ export const PROBE_CATALOG: Record<ProbeId, ProbeDefinition> = {
     requiresAdmin: false,
     adminReason:
       'Reads disk/Ntfs/USB/Kernel-PnP logs, USB Selective Suspend, PCIe ASPM, and Storage WMI counters.',
+  },
+  gaming_diagnostics: {
+    id: 'gaming_diagnostics',
+    title: 'Gaming, DirectX/GPU TDR & Anti-Cheat Diagnostics',
+    requiresAdmin: false,
+    adminReason:
+      'Reads DirectX/Vulkan/game crashes, Display 4101 TDRs, anti-cheat service errors, HAGS/Game Mode settings, and recent crash metadata.',
   },
 };

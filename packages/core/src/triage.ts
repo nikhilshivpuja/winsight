@@ -28,6 +28,16 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     defaultWindowHours: 48,
   },
   {
+    id: 'gaming_performance',
+    summary:
+      'Investigate game crashes, FPS stutter, DirectX/Vulkan/GPU TDR resets, anti-cheat errors, and HAGS/Game Mode state',
+    keywords: [
+      /\b(game(?:s|ing)?|fps|stutter(?:ing)?|microstutter|frame\s?drop(?:s)?|framedrop(?:s)?|directx|dx11|dx12|dxgi|vulkan|shader(?:s)?|tdr|4101|nvlddmkm|amdkmdag|anti[- ]?cheat|easyanticheat|battleye|vanguard|vgk|vgc|steam|valorant|fortnite|apex|cs2|cyberpunk|elden\s?ring|hags|game\s?mode|gamedvr)\b/i,
+    ],
+    probes: ['gaming_diagnostics', 'app_device_crashes', 'live_performance', 'predictive_health', 'restart_events'],
+    defaultWindowHours: 48,
+  },
+  {
     id: 'live_sluggishness',
     summary: 'Investigate system slowness, lag, high CPU/RAM/disk, or fan/thermal throttling',
     keywords: [

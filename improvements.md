@@ -77,3 +77,18 @@ To make web search aware of subtle telemetry clues without adding latency/cost o
 3. **Narrow + Broad Query Ladder:** Requests 1–2 narrow queries (anchored on exact error/Event IDs or hardware models) paired with 1–2 broad neutral symptom queries covering alternative causes (power delivery, firmware/BIOS, drivers, thermals). For OpenRouter `:online`, these are passed as `targetedSearchHints`; for Brave/Exa/Serper/Tavily, they are paired with the trusted-site bias filter (`DEFAULT_SITE_BIAS`).
 4. **Post-Query PII Scrubbing & Token Sanitization (`sanitizeSearchQuery`):** Every candidate AI query is stripped of quotes, URLs, Windows paths, and registry keys, passed through `scrubText`, stripped of redaction placeholders (`<USER>`, `<HOSTNAME>`), and capped cleanly at 100 characters before reaching any search provider. Also, Step 1 always runs **without** `:online` so OpenRouter does not bill an ungrounded intermediate web search.
 5. **Small-Model JSON Resilience (`parsePlannedQueriesJson`):** Defensively strips markdown fences, extracts balanced `{...}` blocks, ignores non-string entries, and falls back to deterministic `buildDiagnosticSearchQueries` without failing the diagnosis if Step 1 returns malformed JSON or errors out.
+
+---
+
+## 8. Windows Gaming Diagnostics (Implemented)
+
+Added dedicated gaming crash, stutter, and configuration telemetry across `@winsight/shared`, `@winsight/core`, `@winsight/desktop`, and `WinSight.Collector`:
+
+- **Playbook & Triage (`gaming_performance`):** Automatically routes DirectX/DX11/DX12/DXGI, Vulkan, shader, `4101` TDR/`nvlddmkm`/`amdkmdag`, EasyAntiCheat/BattlEye/Vanguard, FPS stutter, HAGS, and Steam crash queries to `gaming_diagnostics`, `app_device_crashes`, `live_performance`, `predictive_health`, and `restart_events`.
+- **Collector Probe (`GamingDiagnosticsProbe.cs`):** Read-only, unprivileged probe collecting:
+  - System GPU resets (`Display 4101`/`4109`, `nvlddmkm` `14`/`13`/`153`, `amdkmdag`)
+  - Anti-cheat service failures (`Service Control Manager` events matching `EasyAntiCheat`, `BEService`/`BattlEye`, `vgk`/`vgc` Vanguard, `Ricochet`, `FairFight`, etc.)
+  - Application crashes (`1000`/`1001`/`1002`) involving `d3d11.dll`, `d3d12.dll`, `dxgi.dll`, `vulkan-1.dll`, GPU/engine DLLs, or game launchers
+  - Graphics registry state (`HwSchMode` HAGS toggle, `AutoGameModeEnabled`, `GameDVR_Enabled`), active power plan, and thermal zones
+  - Recent `LiveKernelReports\WATCHDOG` / `%LOCALAPPDATA%\CrashDumps` `.dmp` timestamps and Steam `logs/*.txt` error tails
+- **Verified State Guardrails:** `extractVerifiedSystemState` and `filterRedundantRecommendations` check `hagsEnabled` and `gameModeEnabled` so WinSight never suggests toggling a setting that is already in the recommended state.

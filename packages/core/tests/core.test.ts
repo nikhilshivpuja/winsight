@@ -292,3 +292,51 @@ describe('2-step grounding mitigations', () => {
     expect(cleaned).toContain('Kernel-Power 41');
   });
 });
+
+describe('gaming diagnostics triage and verified state filtering', () => {
+  it('routes DirectX, TDR, stutter, and anti-cheat questions to gaming_performance playbook', () => {
+    const dxDecision = triageQuestion('Why did my game crash with DXGI error and Display 4101 TDR?');
+    expect(dxDecision.playbook).toBe('gaming_performance');
+    expect(dxDecision.probes).toContain('gaming_diagnostics');
+    expect(dxDecision.probes).toContain('live_performance');
+
+    const eacDecision = triageQuestion('EasyAntiCheat fails to launch with FPS stutter in Valorant');
+    expect(eacDecision.playbook).toBe('gaming_performance');
+    expect(eacDecision.probes).toContain('gaming_diagnostics');
+  });
+
+  it('filters redundant HAGS and Game Mode recommendations when already in target state', () => {
+    const raw = JSON.stringify({
+      confidence: 'Likely',
+      bottomLine: 'DirectX shader timeout occurred.',
+      whyItHappened: 'Display 4101 TDR recovered during GPU load.',
+      nextSteps: [
+        {
+          title: 'Turn on Windows Game Mode',
+          instructions: 'Enable Game Mode in Windows Settings.',
+          risk: 'Safe',
+          riskNote: 'Low risk.',
+        },
+        {
+          title: 'Disable HAGS',
+          instructions: 'Disable Hardware-Accelerated GPU Scheduling.',
+          risk: 'Needs Restart',
+          riskNote: 'Requires reboot.',
+        },
+        {
+          title: 'Clean install GPU driver',
+          instructions: 'Install latest studio/game-ready WHQL driver.',
+          risk: 'Needs Restart',
+          riskNote: 'Screen flickers during install.',
+        },
+      ],
+    });
+
+    const parsed = parseStructuredDiagnosis(raw, [], {
+      hagsEnabled: false,
+      gameModeEnabled: true,
+    });
+    expect(parsed.nextSteps).toHaveLength(1);
+    expect(parsed.nextSteps[0].title).toBe('Clean install GPU driver');
+  });
+});

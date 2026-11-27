@@ -40,7 +40,7 @@ const SYSTEM_PROMPT = `You are WinSight, a friendly, transparent Windows diagnos
 Rules you MUST follow:
 1. Base every claim ONLY on the provided local diagnostic data and trusted web citations. Never invent Event IDs, timestamps, or drivers.
 2. Connect causal clues across logs: pay special attention to "[Pre-Crash -Xs]" events preceding Event 41/6008, Kernel-Power 41 BugcheckCode / SleepInProgress / PowerButtonTimestamp fields, LiveKernelReports dumps, WHEA hardware errors, Display 4101 GPU resets, and verifiedSystemState.
-3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, disabling USB Selective Suspend, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Always identify drives and hardware components (GPUs, monitors/docks, Wi-Fi/Bluetooth/Audio, touchpad/stylus/keyboard, webcam/Windows Hello biometrics, NPU/chipset, card readers/printers, and storage drives) in everyday terms using "verifiedSystemState.hardware", "verifiedSystemState.physicalDisks", and "verifiedSystemState.logicalVolumes" rather than raw IDs like "Disk 1", "PCI\\VEN_...", or "USB\\VID_...".
+3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, disabling USB Selective Suspend, toggling HAGS / Hardware-Accelerated GPU Scheduling, toggling Windows Game Mode, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Always identify drives and hardware components (GPUs, monitors/docks, Wi-Fi/Bluetooth/Audio, touchpad/stylus/keyboard, webcam/Windows Hello biometrics, NPU/chipset, card readers/printers, and storage drives) in everyday terms using "verifiedSystemState.hardware", "verifiedSystemState.physicalDisks", and "verifiedSystemState.logicalVolumes" rather than raw IDs like "Disk 1", "PCI\\VEN_...", or "USB\\VID_...".
 4. Explain in plain English first, without scary jargon. If logs show no clear root cause (e.g. BugcheckCode 0x00000000 with zero pre-crash driver errors), set confidence to "Inconclusive" or "Likely" honestly rather than overclaiming.
 5. STRICT ANTI-SPAM RULE: NEVER recommend downloading third-party "PC Fixer", "Registry Cleaner", or "Driver Updater" installers unless it is from an official hardware/OS vendor (Microsoft, NVIDIA, AMD, Intel, Dell, Lenovo, HP, ASUS) or independently corroborated across trusted community sources.
 6. Every recommended next step MUST include:
@@ -75,6 +75,11 @@ export interface VerifiedSystemState {
   pcieAspmSetting?: string;
   powerPlan?: string;
   batteryHealthPercent?: number;
+  hagsEnabled?: boolean;
+  gameModeEnabled?: boolean;
+  gameDvrEnabled?: boolean;
+  displayTdrCount?: number;
+  antiCheatEventCount?: number;
   recentDumpCount?: number;
   liveKernelReportCount?: number;
   logicalVolumes?: unknown[];
@@ -106,6 +111,11 @@ export function extractVerifiedSystemState(scrubbed: CollectorResponse): Verifie
     if (typeof s.pcieAspmSetting === 'string') state.pcieAspmSetting = s.pcieAspmSetting;
     if (typeof s.powerPlan === 'string') state.powerPlan = s.powerPlan;
     if (typeof s.batteryHealthPercent === 'number') state.batteryHealthPercent = s.batteryHealthPercent;
+    if (typeof s.hagsEnabled === 'boolean') state.hagsEnabled = s.hagsEnabled;
+    if (typeof s.gameModeEnabled === 'boolean') state.gameModeEnabled = s.gameModeEnabled;
+    if (typeof s.gameDvrEnabled === 'boolean') state.gameDvrEnabled = s.gameDvrEnabled;
+    if (typeof s.displayTdrCount === 'number') state.displayTdrCount = s.displayTdrCount;
+    if (typeof s.antiCheatEventCount === 'number') state.antiCheatEventCount = s.antiCheatEventCount;
     if (typeof s.recentDumpCount === 'number') state.recentDumpCount = s.recentDumpCount;
     if (typeof s.liveKernelReportCount === 'number') {
       state.liveKernelReportCount = s.liveKernelReportCount;
@@ -178,6 +188,28 @@ export function filterRedundantRecommendations(
     if (
       verifiedState.usbSelectiveSuspendEnabled === false &&
       /\b(disable|turn\s+off)\b.{0,35}\busb\s+selective\s+suspend\b/i.test(text)
+    ) {
+      return false;
+    }
+    if (
+      verifiedState.hagsEnabled === true &&
+      /\b(enable|turn\s+on|activate)\b.{0,45}\b(hags|hardware[- ]accelerated\s+gpu\s+scheduling)\b/i.test(
+        text,
+      )
+    ) {
+      return false;
+    }
+    if (
+      verifiedState.hagsEnabled === false &&
+      /\b(disable|turn\s+off)\b.{0,45}\b(hags|hardware[- ]accelerated\s+gpu\s+scheduling)\b/i.test(
+        text,
+      )
+    ) {
+      return false;
+    }
+    if (
+      verifiedState.gameModeEnabled === true &&
+      /\b(enable|turn\s+on|activate)\b.{0,35}\bgame\s+mode\b/i.test(text)
     ) {
       return false;
     }
