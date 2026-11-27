@@ -11,6 +11,8 @@ const bridge: PlatformBridge = {
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke('winsight:saveSettings', settings),
   triageQuestion: (question: string) => ipcRenderer.invoke('winsight:triageQuestion', question),
   runDiagnosis: (input: RunDiagnosisInput) => ipcRenderer.invoke('winsight:runDiagnosis', input),
+  runDeepDiveDiagnosis: (diagnosisId: string) =>
+    ipcRenderer.invoke('winsight:runDeepDiveDiagnosis', diagnosisId),
   getAuditRecord: (auditId: string) => ipcRenderer.invoke('winsight:getAuditRecord', auditId),
   listRecentDiagnoses: (limit?: number) =>
     ipcRenderer.invoke('winsight:listRecentDiagnoses', limit),

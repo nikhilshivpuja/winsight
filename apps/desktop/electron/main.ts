@@ -8,6 +8,7 @@ import type {
   RunDiagnosisInput,
 } from '@winsight/shared';
 import {
+  collectorResponseFromAudit,
   runDiagnosticPipeline,
   testLlmConnection,
   triageQuestion,
@@ -188,6 +189,36 @@ function registerIpc(): void {
       triage: input.triage,
       collectorResponse,
       settings,
+    });
+
+    await storage.saveDiagnosis(diagnosis, audit, settings.auditRetentionDays);
+    return diagnosis;
+  });
+
+  ipcMain.handle('winsight:runDeepDiveDiagnosis', async (_event, diagnosisId: string) => {
+    const existing = storage.getDiagnosisById(diagnosisId);
+    if (!existing) {
+      throw new Error('Original diagnosis record was not found.');
+    }
+    const priorAudit = existing.auditId ? storage.getAuditRecord(existing.auditId) : null;
+    if (!priorAudit) {
+      throw new Error('Saved diagnostic snapshot was not found or has expired.');
+    }
+
+    const settings = await storage.getSettings();
+    const collectorResponse = collectorResponseFromAudit(priorAudit);
+    const triage = triageQuestion(existing.question);
+    const { diagnosis, audit } = await runDiagnosticPipeline({
+      id: crypto.randomUUID(),
+      auditId: crypto.randomUUID(),
+      question: existing.question,
+      triage: {
+        ...triage,
+        playbook: existing.playbook,
+      },
+      collectorResponse,
+      settings,
+      deepGrounding: true,
     });
 
     await storage.saveDiagnosis(diagnosis, audit, settings.auditRetentionDays);

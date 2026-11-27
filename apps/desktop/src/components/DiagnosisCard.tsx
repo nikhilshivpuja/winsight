@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink, Mail, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ChevronUp, ExternalLink, Mail, ShieldCheck, Sparkles } from 'lucide-react';
 import type { AuditRecord, DiagnosisResponse } from '@winsight/shared';
 import { getPlatformBridge } from '../bridge';
 
 interface Props {
   diagnosis: DiagnosisResponse;
+  busy?: boolean;
+  onDiveDeeper?: (diagnosis: DiagnosisResponse) => void;
 }
 
-export function DiagnosisCard({ diagnosis }: Props) {
+export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) {
   const [showReceipts, setShowReceipts] = useState(false);
   const [activeTab, setActiveTab] = useState<'local' | 'web' | 'audit'>('local');
   const [audit, setAudit] = useState<AuditRecord | null>(null);
@@ -31,7 +33,12 @@ export function DiagnosisCard({ diagnosis }: Props) {
           </div>
           <div style={{ fontWeight: 600, marginTop: 2 }}>{diagnosis.question}</div>
         </div>
-        <span className={`badge ${diagnosis.confidence}`}>{diagnosis.confidence}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {diagnosis.groundingMode === 'deep_2pass' && (
+            <span className="badge Safe">2-Pass AI Search</span>
+          )}
+          <span className={`badge ${diagnosis.confidence}`}>{diagnosis.confidence}</span>
+        </div>
       </div>
 
       <p style={{ margin: '8px 0', fontSize: '0.98rem', lineHeight: 1.55 }}>
@@ -91,14 +98,28 @@ export function DiagnosisCard({ diagnosis }: Props) {
 
       {!diagnosis.missingProbe && (
         <div style={{ marginTop: 14 }}>
-          <button
-            className="btn"
-            onClick={() => setShowReceipts((prev) => !prev)}
-          >
-            <ShieldCheck size={15} />
-            {showReceipts ? 'Hide Receipts & Data Inspector' : 'Inspect Local Receipts & Sent Data'}
-            {showReceipts ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <button
+              className="btn"
+              onClick={() => setShowReceipts((prev) => !prev)}
+            >
+              <ShieldCheck size={15} />
+              {showReceipts ? 'Hide Receipts & Data Inspector' : 'Inspect Local Receipts & Sent Data'}
+              {showReceipts ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            </button>
+
+            {onDiveDeeper && diagnosis.groundingMode !== 'deep_2pass' && (
+              <button
+                className={diagnosis.confidence === 'Confirmed' ? 'btn' : 'btn btn-primary'}
+                disabled={busy}
+                onClick={() => onDiveDeeper(diagnosis)}
+                title="Run a 2-pass neutral AI query plan and fresh web search using the already collected logs"
+              >
+                <Sparkles size={15} />
+                Dive deeper with AI (2-pass search)
+              </button>
+            )}
+          </div>
 
           {showReceipts && (
             <div>

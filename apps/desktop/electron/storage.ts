@@ -236,6 +236,24 @@ export class WinSightStorage {
     return list;
   }
 
+  getDiagnosisById(diagnosisId: string): DiagnosisResponse | null {
+    const stmt = this.db.prepare(
+      `SELECT payload_json FROM diagnoses WHERE id = ?`,
+    );
+    stmt.bind([diagnosisId]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const row = stmt.getAsObject();
+    stmt.free();
+    try {
+      return JSON.parse(String(row.payload_json)) as DiagnosisResponse;
+    } catch {
+      return null;
+    }
+  }
+
   async clearHistory(): Promise<void> {
     this.db.run(`DELETE FROM audit_logs`);
     this.db.run(`DELETE FROM diagnoses`);

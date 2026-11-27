@@ -127,6 +127,7 @@ export interface DiagnosisResponse {
   webSources: WebCitation[];
   auditId: string;
   collectedAsAdmin: boolean;
+  groundingMode?: 'fast_1pass' | 'deep_2pass';
   missingProbe?: {
     topic: string;
     mailtoUrl: string;
@@ -154,6 +155,7 @@ export interface PlatformBridge {
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   triageQuestion(question: string): Promise<TriageDecision>;
   runDiagnosis(input: RunDiagnosisInput): Promise<DiagnosisResponse>;
+  runDeepDiveDiagnosis(diagnosisId: string): Promise<DiagnosisResponse>;
   getAuditRecord(auditId: string): Promise<AuditRecord | null>;
   listRecentDiagnoses(limit?: number): Promise<DiagnosisResponse[]>;
   clearDiagnosticHistory(): Promise<void>;

@@ -189,6 +189,23 @@ export function App() {
     }
   }
 
+  async function handleDiveDeeper(diagnosis: DiagnosisResponse) {
+    if (busy) return;
+    setError(null);
+    setBusy(true);
+    setRunningQuestion(`${diagnosis.question} (2-pass deep search)`);
+    try {
+      const deeper = await getPlatformBridge().runDeepDiveDiagnosis(diagnosis.id);
+      setHistory((prev) => [deeper, ...prev]);
+      setSelectedId(deeper.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Deep-dive analysis failed.');
+    } finally {
+      setBusy(false);
+      setRunningQuestion(null);
+    }
+  }
+
   async function handleInvestigateWarning(warning: EarlyWarning) {
     if (busy) return;
     setBusy(true);
@@ -365,7 +382,13 @@ export function App() {
             </div>
           )}
 
-          {activeDiagnosis && <DiagnosisCard diagnosis={activeDiagnosis} />}
+          {activeDiagnosis && (
+            <DiagnosisCard
+              diagnosis={activeDiagnosis}
+              busy={busy}
+              onDiveDeeper={(d) => void handleDiveDeeper(d)}
+            />
+          )}
         </main>
 
         <form

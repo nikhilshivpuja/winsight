@@ -9,7 +9,7 @@ import type {
 import { filterCollectorNoise } from './noise-filter.js';
 import { scrubCollectorResponse } from './scrubber.js';
 import { buildMissingProbeMailto } from './triage.js';
-import { needsAiQueryPlanning, runWebGrounding } from './web-grounding.js';
+import { runWebGrounding } from './web-grounding.js';
 import { planDiagnosticSearchQueries, runLlmDiagnosis } from './llm-router.js';
 
 export interface DiagnosePipelineInput {
@@ -20,6 +20,8 @@ export interface DiagnosePipelineInput {
   collectorResponse?: CollectorResponse;
   settings: AppSettings;
   osVersion?: string;
+  /** When true, runs Step 1 neutral AI query planner before web grounding and Step 2 synthesis. Default false (fast 1-pass). */
+  deepGrounding?: boolean;
 }
 
 export interface DiagnosePipelineResult {
@@ -91,9 +93,9 @@ export async function runDiagnosticPipeline(
   };
 
   let plannedSearchQueries: string[] = [];
+  const wantsDeepPass = Boolean(input.deepGrounding);
   const canPlanWithLlm =
-    input.settings.search.provider !== 'none' &&
-    needsAiQueryPlanning(scrubbed) &&
+    wantsDeepPass &&
     (input.settings.llm.provider === 'local' || Boolean(input.settings.llm.apiKey?.trim()));
 
   if (canPlanWithLlm) {
@@ -136,6 +138,26 @@ export async function runDiagnosticPipeline(
       webSources: llmOutput.webSources,
       auditId: input.auditId,
       collectedAsAdmin: input.collectorResponse.elevated,
+      groundingMode: canPlanWithLlm ? 'deep_2pass' : 'fast_1pass',
     },
   };
+}
+
+/**
+ * Rehydrates a saved CollectorResponse snapshot from an AuditRecord so 2-pass deep
+ * analysis can re-run without re-invoking the Windows collector probes.
+ */
+export function collectorResponseFromAudit(audit: AuditRecord): CollectorResponse {
+  for (const rawJson of [audit.preScrubPayload, audit.postScrubPayload]) {
+    if (!rawJson) continue;
+    try {
+      const parsed = JSON.parse(rawJson) as CollectorResponse;
+      if (parsed && Array.isArray(parsed.results)) {
+        return parsed;
+      }
+    } catch {
+      // Try next payload
+    }
+  }
+  throw new Error('Saved diagnostic snapshot is missing or corrupted.');
 }

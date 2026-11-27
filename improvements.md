@@ -68,15 +68,16 @@ This document captures planned post-V1 enhancements and architectural improvemen
 
 ---
 
-## 7. Conditional 2-Step AI-Assisted Web Grounding (Implemented)
+## 7. On-Demand 2-Pass AI Web Grounding ("Dive Deeper with AI") (Implemented)
 
-To make web search aware of subtle telemetry clues without adding latency/cost on obvious logs or leaking PII/bias, `packages/core` implements a **conditional 2-step grounding pipeline** with five safeguards:
+To keep initial answers fast and low-cost while still giving users deep cross-log grounding when logs look ambiguous, `packages/core` and `@winsight/desktop` pair a **fast 1-pass default** with an explicit **Dive deeper with AI (2-pass search)** button on every `DiagnosisCard` (highlighted when confidence is `Inconclusive` or `Likely`):
 
-1. **Conditional Trigger (`needsAiQueryPlanning`):** Skips Step 1 entirely when scrubbed logs already provide deterministic search hooks (`.sys` driver filename, `KB` patch ID, non-zero BugCheck code, or a clean planned Event `1074` reboot). Only ambiguous telemetry (e.g., Kernel-Power `41` with `BugcheckCode 0x0`) invokes the Step 1 planner.
+1. **Fast 1-Pass Default + Audit Snapshot Reuse (`collectorResponseFromAudit`):** Initial queries use deterministic `buildDiagnosticSearchQueries` (`groundingMode: 'fast_1pass'`). Clicking **Dive deeper with AI** rehydrates the already-collected log snapshot from SQLite `audit_logs` (`deepGrounding: true`, `groundingMode: 'deep_2pass'`) without re-running the C# collector probes.
 2. **Anti-Confirmation Bias (`QUERY_PLANNER_SYSTEM_PROMPT`):** Instructs the planner to treat logs neutrally and generate competing hypotheses rather than locking onto a single unverified subsystem.
 3. **Narrow + Broad Query Ladder:** Requests 1–2 narrow queries (anchored on exact error/Event IDs or hardware models) paired with 1–2 broad neutral symptom queries covering alternative causes (power delivery, firmware/BIOS, drivers, thermals). For OpenRouter `:online`, these are passed as `targetedSearchHints`; for Brave/Exa/Serper/Tavily, they are paired with the trusted-site bias filter (`DEFAULT_SITE_BIAS`).
-4. **Post-Query PII Scrubbing & Token Sanitization (`sanitizeSearchQuery`):** Every candidate AI query is stripped of quotes, URLs, Windows paths, and registry keys, passed through `scrubText`, stripped of redaction placeholders (`<USER>`, `<HOSTNAME>`), and capped cleanly at 100 characters before reaching any search provider. Also, Step 1 always runs **without** `:online` so OpenRouter does not bill an ungrounded intermediate web search.
+4. **Post-Query PII Scrubbing & Token Sanitization (`sanitizeSearchQuery`):** Every candidate AI query is stripped of quotes, URLs, Windows paths, and registry keys, passed through `scrubText` with pre-scrub `filtered.machineContext`, stripped of redaction placeholders (`<USER>`, `<HOSTNAME>`), and capped cleanly at 100 characters before reaching any search provider. Step 1 also forces `useOpenRouterOnline: false` so OpenRouter never bills an intermediate search.
 5. **Small-Model JSON Resilience (`parsePlannedQueriesJson`):** Defensively strips markdown fences, extracts balanced `{...}` blocks, ignores non-string entries, and falls back to deterministic `buildDiagnosticSearchQueries` without failing the diagnosis if Step 1 returns malformed JSON or errors out.
+   *(Also retains `needsAiQueryPlanning` in `web-grounding.ts` for any future optional auto-2-pass Settings toggle.)*
 
 ---
 

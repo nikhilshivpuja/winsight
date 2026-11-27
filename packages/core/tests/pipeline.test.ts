@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings, CollectorResponse } from '@winsight/shared';
-import { runDiagnosticPipeline, triageQuestion } from '../src/index.js';
+import { collectorResponseFromAudit, runDiagnosticPipeline, triageQuestion } from '../src/index.js';
 
 const baseSettings: AppSettings = {
   llm: {
@@ -196,7 +196,33 @@ describe('runDiagnosticPipeline', () => {
     expect(result.diagnosis.nextSteps[0].title).toBe('Inspect power adapter and battery');
   });
 
-  it('skips Step 1 planner on planned 1074 reboot and uses 1 LLM fetch call', async () => {
+  it('defaults to fast 1-pass grounding even on ambiguous 0x00000000 shutdown unless deepGrounding is enabled', async () => {
+    const ambiguousCollector: CollectorResponse = {
+      ...sampleCollector,
+      results: [
+        {
+          probeId: 'restart_events',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 22,
+          summary: { unexpectedShutdownCount: 1, plannedRestartCount: 0 },
+          events: [
+            {
+              id: 'sys:41',
+              timestamp: '2026-11-26T04:55:00.000Z',
+              source: 'Microsoft-Windows-Kernel-Power',
+              channel: 'System',
+              eventId: 41,
+              level: 'critical',
+              message:
+                'The system has rebooted without cleanly shutting down first. BugcheckCode 0x00000000.',
+            },
+          ],
+        },
+      ],
+    };
+
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -204,9 +230,9 @@ describe('runDiagnosticPipeline', () => {
             {
               message: {
                 content: JSON.stringify({
-                  confidence: 'Confirmed',
-                  bottomLine: 'Planned Windows Update restart.',
-                  whyItHappened: 'Event 1074 initiated by UsoClient.',
+                  confidence: 'Likely',
+                  bottomLine: 'Unexpected shutdown occurred with BugcheckCode 0x0.',
+                  whyItHappened: 'Fast 1-pass result completed.',
                   nextSteps: [],
                 }),
               },
@@ -217,20 +243,21 @@ describe('runDiagnosticPipeline', () => {
       ),
     );
 
-    const triage = triageQuestion('Why did my laptop restart?');
-    await runDiagnosticPipeline({
-      id: 'diag-skip-step1',
-      auditId: 'aud-skip-step1',
-      question: 'Why did my laptop restart?',
+    const triage = triageQuestion('Why did my laptop shut down yesterday?');
+    const result = await runDiagnosticPipeline({
+      id: 'diag-fast-1pass',
+      auditId: 'aud-fast-1pass',
+      question: 'Why did my laptop shut down yesterday?',
       triage,
-      collectorResponse: sampleCollector,
+      collectorResponse: ambiguousCollector,
       settings: baseSettings,
     });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.diagnosis.groundingMode).toBe('fast_1pass');
   });
 
-  it('triggers Step 1 planner on ambiguous 0x00000000 shutdown without :online and scrubs AI queries', async () => {
+  it('reuses saved audit snapshot for 2-pass deepGrounding without :online on Step 1 and scrubs AI queries', async () => {
     const ambiguousCollector: CollectorResponse = {
       ...sampleCollector,
       results: [
@@ -299,15 +326,27 @@ describe('runDiagnosticPipeline', () => {
       );
 
     const triage = triageQuestion('Why did my laptop shut down yesterday?');
-    await runDiagnosticPipeline({
+    const rehydrated = collectorResponseFromAudit({
+      id: 'aud-saved',
+      createdAt: '2026-11-26T05:00:00.000Z',
+      question: 'Why did my laptop shut down yesterday?',
+      playbook: 'unexpected_restart',
+      preScrubPayload: JSON.stringify(ambiguousCollector),
+      postScrubPayload: JSON.stringify(ambiguousCollector),
+      redactionCounts: {},
+    });
+
+    const deepResult = await runDiagnosticPipeline({
       id: 'diag-step1',
       auditId: 'aud-step1',
       question: 'Why did my laptop shut down yesterday?',
       triage,
-      collectorResponse: ambiguousCollector,
+      collectorResponse: rehydrated,
       settings: baseSettings,
+      deepGrounding: true,
     });
 
+    expect(deepResult.diagnosis.groundingMode).toBe('deep_2pass');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const step1Body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body ?? '{}'));
     const step2Body = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body ?? '{}'));
@@ -324,7 +363,7 @@ describe('runDiagnosticPipeline', () => {
     );
   });
 
-  it('gracefully falls back when Step 1 returns malformed JSON', async () => {
+  it('gracefully falls back when Step 1 returns malformed JSON during deepGrounding', async () => {
     const ambiguousCollector: CollectorResponse = {
       ...sampleCollector,
       results: [
@@ -389,6 +428,7 @@ describe('runDiagnosticPipeline', () => {
       triage,
       collectorResponse: ambiguousCollector,
       settings: baseSettings,
+      deepGrounding: true,
     });
 
     expect(fetchSpy).toHaveBeenCalledTimes(2);
