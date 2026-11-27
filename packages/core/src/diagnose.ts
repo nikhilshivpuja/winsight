@@ -9,8 +9,8 @@ import type {
 import { filterCollectorNoise } from './noise-filter.js';
 import { scrubCollectorResponse } from './scrubber.js';
 import { buildMissingProbeMailto } from './triage.js';
-import { runWebGrounding } from './web-grounding.js';
-import { runLlmDiagnosis } from './llm-router.js';
+import { needsAiQueryPlanning, runWebGrounding } from './web-grounding.js';
+import { planDiagnosticSearchQueries, runLlmDiagnosis } from './llm-router.js';
 
 export interface DiagnosePipelineInput {
   id: string;
@@ -90,10 +90,27 @@ export async function runDiagnosticPipeline(
     redactionCounts,
   };
 
+  let plannedSearchQueries: string[] = [];
+  const canPlanWithLlm =
+    input.settings.search.provider !== 'none' &&
+    needsAiQueryPlanning(scrubbed) &&
+    (input.settings.llm.provider === 'local' || Boolean(input.settings.llm.apiKey?.trim()));
+
+  if (canPlanWithLlm) {
+    plannedSearchQueries = await planDiagnosticSearchQueries(input.settings.llm, {
+      question: input.question,
+      playbook: input.triage.playbook,
+      scrubbed,
+      machineContext: filtered.machineContext,
+    });
+  }
+
   const { citations: webCitations } = await runWebGrounding(
     input.question,
     scrubbed,
     input.settings.search,
+    plannedSearchQueries,
+    filtered.machineContext,
   );
 
   const llmOutput = await runLlmDiagnosis(input.settings.llm, input.settings.search, {
@@ -101,6 +118,7 @@ export async function runDiagnosticPipeline(
     playbook: input.triage.playbook,
     scrubbed,
     webCitations,
+    targetedSearchQueries: plannedSearchQueries,
   });
 
   return {

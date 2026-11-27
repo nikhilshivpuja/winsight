@@ -195,4 +195,206 @@ describe('runDiagnosticPipeline', () => {
     expect(result.diagnosis.nextSteps).toHaveLength(1);
     expect(result.diagnosis.nextSteps[0].title).toBe('Inspect power adapter and battery');
   });
+
+  it('skips Step 1 planner on planned 1074 reboot and uses 1 LLM fetch call', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  confidence: 'Confirmed',
+                  bottomLine: 'Planned Windows Update restart.',
+                  whyItHappened: 'Event 1074 initiated by UsoClient.',
+                  nextSteps: [],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const triage = triageQuestion('Why did my laptop restart?');
+    await runDiagnosticPipeline({
+      id: 'diag-skip-step1',
+      auditId: 'aud-skip-step1',
+      question: 'Why did my laptop restart?',
+      triage,
+      collectorResponse: sampleCollector,
+      settings: baseSettings,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('triggers Step 1 planner on ambiguous 0x00000000 shutdown without :online and scrubs AI queries', async () => {
+    const ambiguousCollector: CollectorResponse = {
+      ...sampleCollector,
+      results: [
+        {
+          probeId: 'restart_events',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 22,
+          summary: { unexpectedShutdownCount: 1, plannedRestartCount: 0 },
+          events: [
+            {
+              id: 'sys:41',
+              timestamp: '2026-11-26T04:55:00.000Z',
+              source: 'Microsoft-Windows-Kernel-Power',
+              channel: 'System',
+              eventId: 41,
+              level: 'critical',
+              message:
+                'The system has rebooted without cleanly shutting down first. BugcheckCode 0x00000000.',
+            },
+          ],
+        },
+      ],
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    narrowQueries: [
+                      'Kernel-Power Event 41 BugcheckCode 0x0 on WORK-PC for alex C:\\Users\\alex\\dump',
+                    ],
+                    broadQueries: ['Windows 11 sudden power loss vs thermal shutdown'],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    confidence: 'Inconclusive',
+                    bottomLine: 'Sudden power cutoff with BugcheckCode 0x0.',
+                    whyItHappened: 'No pre-crash driver dump was recorded.',
+                    nextSteps: [],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const triage = triageQuestion('Why did my laptop shut down yesterday?');
+    await runDiagnosticPipeline({
+      id: 'diag-step1',
+      auditId: 'aud-step1',
+      question: 'Why did my laptop shut down yesterday?',
+      triage,
+      collectorResponse: ambiguousCollector,
+      settings: baseSettings,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const step1Body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body ?? '{}'));
+    const step2Body = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body ?? '{}'));
+    expect(step1Body.model).not.toContain(':online');
+    expect(step1Body.plugins).toBeUndefined();
+    expect(step2Body.model).toContain(':online');
+
+    const step2UserPrompt = JSON.parse(step2Body.messages[1].content);
+    expect(step2UserPrompt.targetedSearchHints).toHaveLength(2);
+    expect(step2UserPrompt.targetedSearchHints.join(' ')).not.toContain('alex');
+    expect(step2UserPrompt.targetedSearchHints.join(' ')).not.toContain('WORK-PC');
+    expect(step2UserPrompt.targetedSearchHints[1]).toBe(
+      'Windows 11 sudden power loss vs thermal shutdown',
+    );
+  });
+
+  it('gracefully falls back when Step 1 returns malformed JSON', async () => {
+    const ambiguousCollector: CollectorResponse = {
+      ...sampleCollector,
+      results: [
+        {
+          probeId: 'restart_events',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 22,
+          summary: { unexpectedShutdownCount: 1, plannedRestartCount: 0 },
+          events: [
+            {
+              id: 'sys:41',
+              timestamp: '2026-11-26T04:55:00.000Z',
+              source: 'Microsoft-Windows-Kernel-Power',
+              channel: 'System',
+              eventId: 41,
+              level: 'critical',
+              message:
+                'The system has rebooted without cleanly shutting down first. BugcheckCode 0x00000000.',
+            },
+          ],
+        },
+      ],
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'Not valid JSON at all, sorry!' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    confidence: 'Inconclusive',
+                    bottomLine: 'Unexpected shutdown occurred without a memory dump.',
+                    whyItHappened: 'Fallback diagnostic path completed cleanly.',
+                    nextSteps: [],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const triage = triageQuestion('Why did my laptop shut down unexpectedly?');
+    const result = await runDiagnosticPipeline({
+      id: 'diag-malformed',
+      auditId: 'aud-malformed',
+      question: 'Why did my laptop shut down unexpectedly?',
+      triage,
+      collectorResponse: ambiguousCollector,
+      settings: baseSettings,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(result.diagnosis.confidence).toBe('Inconclusive');
+    const step2Body = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body ?? '{}'));
+    const step2UserPrompt = JSON.parse(step2Body.messages[1].content);
+    expect(step2UserPrompt.targetedSearchHints).toBeUndefined();
+  });
 });

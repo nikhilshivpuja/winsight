@@ -6,7 +6,9 @@ import {
   classifyUrlTrust,
   filterCollectorNoise,
   filterTrustedCitations,
+  needsAiQueryPlanning,
   parseStructuredDiagnosis,
+  sanitizeSearchQuery,
   scrubCollectorResponse,
   triageQuestion,
 } from '../src/index.js';
@@ -222,5 +224,71 @@ describe('parseStructuredDiagnosis', () => {
     expect(out.confidence).toBe('Confirmed');
     expect(out.nextSteps[0].risk).toBe('Needs Restart');
     expect(out.webSources.map((s) => s.domain)).toEqual(['support.microsoft.com']);
+  });
+});
+
+describe('2-step grounding mitigations', () => {
+  it('skips AI query planning when logs already contain a .sys driver or planned 1074 reboot', () => {
+    const fixture = makeFixtureResponse();
+    expect(needsAiQueryPlanning(fixture)).toBe(false);
+
+    const plannedOnly: CollectorResponse = {
+      ...fixture,
+      results: [
+        {
+          probeId: 'restart_events',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 12,
+          summary: { unexpectedShutdownCount: 0, plannedRestartCount: 1 },
+          events: [],
+        },
+      ],
+    };
+    expect(needsAiQueryPlanning(plannedOnly)).toBe(false);
+  });
+
+  it('triggers AI query planning when Event 41 has ambiguous BugcheckCode 0x00000000', () => {
+    const ambiguous = makeFixtureResponse();
+    ambiguous.results = [
+      {
+        probeId: 'restart_events',
+        status: 'ok',
+        requiresAdmin: false,
+        collectedAsAdmin: false,
+        durationMs: 18,
+        summary: { unexpectedShutdownCount: 1, plannedRestartCount: 0 },
+        events: [
+          {
+            id: 'sys:41',
+            timestamp: '2026-11-26T04:55:00.000Z',
+            source: 'Microsoft-Windows-Kernel-Power',
+            channel: 'System',
+            eventId: 41,
+            level: 'critical',
+            message: 'The system has rebooted without cleanly shutting down first. BugcheckCode 0x00000000.',
+          },
+        ],
+      },
+    ];
+    expect(needsAiQueryPlanning(ambiguous)).toBe(true);
+  });
+
+  it('scrubs PII, paths, registry keys, and quotes from planned search queries', () => {
+    const cleaned = sanitizeSearchQuery(
+      '"Kernel-Power 41" on LAPTOP-X99 for nikhi at C:\\Users\\nikhi\\dumps HKLM\\SOFTWARE\\Test',
+      {
+        username: 'nikhi',
+        hostname: 'LAPTOP-X99',
+        wifiSsid: 'HomeFiber5G',
+      },
+    );
+    expect(cleaned).not.toContain('nikhi');
+    expect(cleaned).not.toContain('LAPTOP-X99');
+    expect(cleaned).not.toContain('C:\\Users');
+    expect(cleaned).not.toContain('HKLM\\');
+    expect(cleaned).not.toContain('<USER>');
+    expect(cleaned).toContain('Kernel-Power 41');
   });
 });

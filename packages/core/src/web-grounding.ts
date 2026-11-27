@@ -1,4 +1,5 @@
-import type { CollectorResponse, SearchConfig, WebCitation } from '@winsight/shared';
+import type { CollectorResponse, MachineContext, SearchConfig, WebCitation } from '@winsight/shared';
+import { scrubText } from './scrubber.js';
 
 export interface RawSearchResult {
   title: string;
@@ -126,6 +127,77 @@ export function filterTrustedCitations(results: RawSearchResult[]): WebCitation[
   });
 }
 
+const DEFAULT_SITE_BIAS = '(site:learn.microsoft.com OR site:reddit.com OR site:elevenforum.com)';
+
+/**
+ * Returns false (skip Step 1 AI query planner) when logs already contain clear
+ * deterministic search hooks such as a faulting .sys driver, KB ID, non-zero
+ * BugCheck code, or clean planned Event 1074 restart.
+ */
+export function needsAiQueryPlanning(scrubbed: CollectorResponse): boolean {
+  for (const probe of scrubbed.results) {
+    if (probe.probeId === 'restart_events') {
+      const unexpected = Number(probe.summary.unexpectedShutdownCount ?? 0);
+      const planned = Number(probe.summary.plannedRestartCount ?? 0);
+      if (unexpected === 0 && planned > 0) {
+        return false;
+      }
+    }
+
+    for (const ev of probe.events) {
+      if (/\b[a-z0-9_-]+\.sys\b/i.test(ev.message)) {
+        return false;
+      }
+      if (/\bKB\d{6,8}\b/i.test(ev.message)) {
+        return false;
+      }
+      const hexMatches = ev.message.match(/0x[0-9a-f]{4,8}/gi) ?? [];
+      for (const hex of hexMatches) {
+        const parsed = Number.parseInt(hex, 16);
+        if (Number.isFinite(parsed) && parsed !== 0) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Scrubs any residual PII, file paths, registry keys, quotes, and redaction
+ * placeholders from a candidate web search query and enforces a clean length cap.
+ */
+export function sanitizeSearchQuery(
+  rawQuery: string,
+  machineContext: MachineContext = {},
+): string {
+  if (!rawQuery || typeof rawQuery !== 'string') {
+    return '';
+  }
+
+  let cleaned = rawQuery
+    .replace(/["'`]/g, ' ')
+    .replace(/\bhttps?:\/\/\S+/gi, ' ')
+    .replace(/[A-Za-z]:\\[^\s]+/g, ' ')
+    .replace(/\\\\[^\s\\]+\\[^\s]+/g, ' ')
+    .replace(/\bHK(?:LM|CU|CR|U|CC)\\[^\s]+/gi, ' ');
+
+  cleaned = scrubText(cleaned, machineContext);
+  cleaned = cleaned
+    .replace(/<[A-Z0-9_]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned.length > 100) {
+    const truncated = cleaned.slice(0, 100);
+    const lastSpace = truncated.lastIndexOf(' ');
+    cleaned = (lastSpace > 40 ? truncated.slice(0, lastSpace) : truncated).trim();
+  }
+
+  return cleaned.length >= 3 ? cleaned : '';
+}
+
 export function buildDiagnosticSearchQueries(
   question: string,
   scrubbed: CollectorResponse,
@@ -162,10 +234,9 @@ export function buildDiagnosticSearchQueries(
     }
   }
 
-  const siteBias = '(site:learn.microsoft.com OR site:reddit.com OR site:elevenforum.com)';
   return Array.from(tokens)
     .slice(0, 2)
-    .map((q) => `${q} ${siteBias}`);
+    .map((q) => `${q} ${DEFAULT_SITE_BIAS}`);
 }
 
 async function searchBrave(query: string, apiKey: string): Promise<RawSearchResult[]> {
@@ -275,6 +346,8 @@ export async function runWebGrounding(
   question: string,
   scrubbed: CollectorResponse,
   config: SearchConfig,
+  plannedQueries?: string[],
+  machineContext: MachineContext = scrubbed.machineContext,
 ): Promise<{ citations: WebCitation[]; warnings: string[] }> {
   if (config.provider === 'none' || config.provider === 'openrouter_online') {
     return { citations: [], warnings: [] };
@@ -288,7 +361,16 @@ export async function runWebGrounding(
     };
   }
 
-  const queries = buildDiagnosticSearchQueries(question, scrubbed);
+  const cleanedPlanned = (plannedQueries ?? [])
+    .map((q) => sanitizeSearchQuery(q, machineContext))
+    .filter(Boolean)
+    .slice(0, 4)
+    .map((q) => (/\bsite:/i.test(q) ? q : `${q} ${DEFAULT_SITE_BIAS}`));
+
+  const queries =
+    cleanedPlanned.length > 0
+      ? Array.from(new Set(cleanedPlanned))
+      : buildDiagnosticSearchQueries(question, scrubbed);
   const rawResults: RawSearchResult[] = [];
   const warnings: string[] = [];
 

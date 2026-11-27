@@ -2,13 +2,14 @@ import type {
   CollectorResponse,
   ConfidenceLevel,
   LlmConfig,
+  MachineContext,
   NextStepRecommendation,
   PlaybookId,
   RiskLevel,
   SearchConfig,
   WebCitation,
 } from '@winsight/shared';
-import { filterTrustedCitations } from './web-grounding.js';
+import { filterTrustedCitations, sanitizeSearchQuery } from './web-grounding.js';
 
 export interface LlmDiagnosisOutput {
   confidence: ConfidenceLevel;
@@ -18,12 +19,20 @@ export interface LlmDiagnosisOutput {
   webSources: WebCitation[];
 }
 
+export interface SearchQueryPlanInput {
+  question: string;
+  playbook: PlaybookId;
+  scrubbed: CollectorResponse;
+  machineContext?: MachineContext;
+}
+
 interface LlmPromptInput {
   question: string;
   playbook: PlaybookId;
   scrubbed: CollectorResponse;
   webCitations: WebCitation[];
   useOpenRouterOnline: boolean;
+  targetedSearchQueries?: string[];
 }
 
 const SYSTEM_PROMPT = `You are WinSight, a friendly, transparent Windows diagnostic detective built for everyday laptop and PC users.
@@ -118,10 +127,13 @@ function buildUserPrompt(input: LlmPromptInput): string {
       userQuestion: input.question,
       playbook: input.playbook,
       verifiedSystemState,
+      ...(input.targetedSearchQueries?.length
+        ? { targetedSearchHints: input.targetedSearchQueries }
+        : {}),
       diagnosticEvidence: input.scrubbed,
       trustedWebCitations: input.webCitations,
       webSearchNote: input.useOpenRouterOnline
-        ? 'Web search plugin is enabled; prioritize official Microsoft/OEM docs, Reddit, ElevenForums, TenForums, and BleepingComputer, and ignore any third-party PC fixer downloads.'
+        ? 'Web search plugin is enabled; prioritize official Microsoft/OEM docs, Reddit, ElevenForums, TenForums, and BleepingComputer, use any targetedSearchHints neutrally without assuming a single cause, and ignore any third-party PC fixer downloads.'
         : 'Use the provided trustedWebCitations when citing external guides.',
     },
     null,
@@ -253,12 +265,37 @@ export function parseStructuredDiagnosis(
   }
 }
 
+const QUERY_PLANNER_SYSTEM_PROMPT = `You are a neutral Windows diagnostic query planner.
+Given a user's question and scrubbed Windows diagnostic telemetry, generate focused web search queries WITHOUT guessing or locking onto a single root cause.
+
+Rules:
+1. ANTI-CONFIRMATION BIAS: Never assume one unverified cause (for example, do not blame RAM/GPU/PSU alone when logs are ambiguous). Generate competing/neutral hypotheses alongside symptom queries.
+2. QUERY LADDER:
+   - "narrowQueries": 1 to 2 specific queries anchored on verified error codes, Event IDs, BugCheck codes, driver/module names, or hardware model strings from the logs.
+   - "broadQueries": 1 to 2 neutral symptom queries covering alternative causes (power delivery, firmware/BIOS, driver conflict, OS update, or thermal).
+3. ZERO PII / NO SECRETS: Never include usernames, hostnames, drive letters/paths, registry paths, IP addresses, MAC addresses, serial numbers, or Wi-Fi SSIDs.
+4. Keep every query under 90 characters, plain keywords only (no site: operators or quotes).
+5. Respond ONLY with valid JSON:
+{
+  "narrowQueries": ["..."],
+  "broadQueries": ["..."]
+}`;
+
+interface CompletionOptions {
+  useOpenRouterOnline?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+}
+
 async function callOpenAiCompatible(
   endpoint: string,
   headers: Record<string, string>,
   model: string,
+  systemPrompt: string,
   userPrompt: string,
   extraBody: Record<string, unknown> = {},
+  temperature = 0.2,
+  maxTokens?: number,
 ): Promise<{ text: string; citedUrls: Array<{ title: string; url: string }> }> {
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -268,9 +305,10 @@ async function callOpenAiCompatible(
     },
     body: JSON.stringify({
       model,
-      temperature: 0.2,
+      temperature,
+      ...(maxTokens ? { max_tokens: maxTokens } : {}),
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
       ...extraBody,
@@ -311,7 +349,10 @@ async function callOpenAiCompatible(
 async function callAnthropic(
   apiKey: string,
   model: string,
+  systemPrompt: string,
   userPrompt: string,
+  temperature = 0.2,
+  maxTokens = 1800,
 ): Promise<string> {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -322,9 +363,9 @@ async function callAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 1800,
-      temperature: 0.2,
-      system: SYSTEM_PROMPT,
+      max_tokens: maxTokens,
+      temperature,
+      system: systemPrompt,
       messages: [{ role: 'user', content: userPrompt }],
     }),
   });
@@ -341,15 +382,21 @@ async function callAnthropic(
   return data.content?.find((c) => c.type === 'text')?.text ?? '';
 }
 
-async function callGemini(apiKey: string, model: string, userPrompt: string): Promise<string> {
+async function callGemini(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+  temperature = 0.2,
+): Promise<string> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: { temperature: 0.2 },
+      generationConfig: { temperature },
     }),
   });
 
@@ -365,6 +412,172 @@ async function callGemini(apiKey: string, model: string, userPrompt: string): Pr
   return data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
 }
 
+async function invokeTextCompletion(
+  llm: LlmConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  options: CompletionOptions = {},
+): Promise<{ text: string; citedUrls: Array<{ title: string; url: string }> }> {
+  const temperature = options.temperature ?? 0.2;
+
+  if (llm.provider === 'openrouter') {
+    const useOnline = Boolean(options.useOpenRouterOnline);
+    const modelId =
+      useOnline && !llm.model.endsWith(':online') ? `${llm.model}:online` : llm.model;
+    return callOpenAiCompatible(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        Authorization: `Bearer ${llm.apiKey ?? ''}`,
+        'HTTP-Referer': 'https://github.com/nikhilshivpuja/winsight',
+        'X-Title': 'WinSight',
+      },
+      modelId,
+      systemPrompt,
+      userPrompt,
+      useOnline ? { plugins: [{ id: 'web', max_results: 5 }] } : {},
+      temperature,
+      options.maxTokens,
+    );
+  }
+
+  if (llm.provider === 'openai') {
+    return callOpenAiCompatible(
+      'https://api.openai.com/v1/chat/completions',
+      { Authorization: `Bearer ${llm.apiKey ?? ''}` },
+      llm.model,
+      systemPrompt,
+      userPrompt,
+      {},
+      temperature,
+      options.maxTokens,
+    );
+  }
+
+  if (llm.provider === 'local') {
+    const base = (llm.baseUrl || 'http://localhost:11434/v1').replace(/\/+$/, '');
+    const headers: Record<string, string> = {};
+    if (llm.apiKey?.trim()) {
+      headers.Authorization = `Bearer ${llm.apiKey.trim()}`;
+    }
+    return callOpenAiCompatible(
+      `${base}/chat/completions`,
+      headers,
+      llm.model,
+      systemPrompt,
+      userPrompt,
+      {},
+      temperature,
+      options.maxTokens,
+    );
+  }
+
+  if (llm.provider === 'anthropic') {
+    const text = await callAnthropic(
+      llm.apiKey ?? '',
+      llm.model,
+      systemPrompt,
+      userPrompt,
+      temperature,
+      options.maxTokens ?? 1800,
+    );
+    return { text, citedUrls: [] };
+  }
+
+  const text = await callGemini(llm.apiKey ?? '', llm.model, systemPrompt, userPrompt, temperature);
+  return { text, citedUrls: [] };
+}
+
+function parsePlannedQueriesJson(rawText: string, machineContext: MachineContext): string[] {
+  const stripped = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const candidates = [stripped];
+  const firstBrace = stripped.indexOf('{');
+  const lastBrace = stripped.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(stripped.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as {
+        narrowQueries?: unknown;
+        broadQueries?: unknown;
+      };
+      const narrow = Array.isArray(parsed.narrowQueries)
+        ? parsed.narrowQueries.filter((q): q is string => typeof q === 'string')
+        : [];
+      const broad = Array.isArray(parsed.broadQueries)
+        ? parsed.broadQueries.filter((q): q is string => typeof q === 'string')
+        : [];
+
+      const sanitizedNarrow = narrow
+        .map((q) => sanitizeSearchQuery(q, machineContext))
+        .filter(Boolean)
+        .slice(0, 2);
+      const sanitizedBroad = broad
+        .map((q) => sanitizeSearchQuery(q, machineContext))
+        .filter(Boolean)
+        .slice(0, 2);
+
+      const combined = Array.from(new Set([...sanitizedNarrow, ...sanitizedBroad]));
+      if (combined.length > 0) {
+        return combined;
+      }
+    } catch {
+      // Try next candidate or fall back cleanly.
+    }
+  }
+
+  return [];
+}
+
+/**
+ * Step 1 AI query planner: summarizes ambiguous telemetry into neutral narrow +
+ * broad search queries without web search enabled, falling back cleanly on failure.
+ */
+export async function planDiagnosticSearchQueries(
+  llm: LlmConfig,
+  input: SearchQueryPlanInput,
+): Promise<string[]> {
+  if (llm.provider !== 'local' && !llm.apiKey?.trim()) {
+    return [];
+  }
+
+  const compactEvidence = {
+    question: input.question,
+    playbook: input.playbook,
+    osVersion: input.scrubbed.osVersion,
+    hardware: input.scrubbed.hardwareProfile,
+    probeSummaries: input.scrubbed.results.map((r) => ({
+      probeId: r.probeId,
+      summary: r.summary,
+      recentEvents: r.events.slice(0, 6).map((ev) => ({
+        channel: ev.channel,
+        eventId: ev.eventId,
+        level: ev.level,
+        source: ev.source,
+        message: ev.message.slice(0, 220),
+      })),
+    })),
+  };
+
+  try {
+    const out = await invokeTextCompletion(
+      llm,
+      QUERY_PLANNER_SYSTEM_PROMPT,
+      JSON.stringify(compactEvidence),
+      { useOpenRouterOnline: false, temperature: 0.1, maxTokens: 320 },
+    );
+    return parsePlannedQueriesJson(out.text, input.machineContext ?? input.scrubbed.machineContext);
+  } catch {
+    return [];
+  }
+}
+
 export async function runLlmDiagnosis(
   llm: LlmConfig,
   search: SearchConfig,
@@ -374,51 +587,13 @@ export async function runLlmDiagnosis(
     llm.provider === 'openrouter' && search.provider === 'openrouter_online';
   const prompt = buildUserPrompt({ ...input, useOpenRouterOnline });
 
-  let rawText = '';
-  let extraAnnotations: Array<{ title: string; url: string }> = [];
+  const out = await invokeTextCompletion(llm, SYSTEM_PROMPT, prompt, {
+    useOpenRouterOnline,
+    temperature: 0.2,
+    maxTokens: 1800,
+  });
 
-  if (llm.provider === 'openrouter') {
-    const modelId =
-      useOpenRouterOnline && !llm.model.endsWith(':online')
-        ? `${llm.model}:online`
-        : llm.model;
-    const out = await callOpenAiCompatible(
-      'https://openrouter.ai/api/v1/chat/completions',
-      {
-        Authorization: `Bearer ${llm.apiKey ?? ''}`,
-        'HTTP-Referer': 'https://github.com/nikhilshivpuja/winsight',
-        'X-Title': 'WinSight',
-      },
-      modelId,
-      prompt,
-      useOpenRouterOnline ? { plugins: [{ id: 'web', max_results: 5 }] } : {},
-    );
-    rawText = out.text;
-    extraAnnotations = out.citedUrls;
-  } else if (llm.provider === 'openai') {
-    const out = await callOpenAiCompatible(
-      'https://api.openai.com/v1/chat/completions',
-      { Authorization: `Bearer ${llm.apiKey ?? ''}` },
-      llm.model,
-      prompt,
-    );
-    rawText = out.text;
-    extraAnnotations = out.citedUrls;
-  } else if (llm.provider === 'local') {
-    const base = (llm.baseUrl || 'http://localhost:11434/v1').replace(/\/+$/, '');
-    const headers: Record<string, string> = {};
-    if (llm.apiKey?.trim()) {
-      headers.Authorization = `Bearer ${llm.apiKey.trim()}`;
-    }
-    const out = await callOpenAiCompatible(`${base}/chat/completions`, headers, llm.model, prompt);
-    rawText = out.text;
-  } else if (llm.provider === 'anthropic') {
-    rawText = await callAnthropic(llm.apiKey ?? '', llm.model, prompt);
-  } else if (llm.provider === 'gemini') {
-    rawText = await callGemini(llm.apiKey ?? '', llm.model, prompt);
-  }
-
-  const annotationCitations = filterTrustedCitations(extraAnnotations);
+  const annotationCitations = filterTrustedCitations(out.citedUrls);
   const merged = [...input.webCitations];
   const seen = new Set(merged.map((c) => c.url));
   for (const c of annotationCitations) {
@@ -429,7 +604,7 @@ export async function runLlmDiagnosis(
   }
 
   const verifiedState = extractVerifiedSystemState(input.scrubbed);
-  return parseStructuredDiagnosis(rawText, merged, verifiedState);
+  return parseStructuredDiagnosis(out.text, merged, verifiedState);
 }
 
 export async function testLlmConnection(
