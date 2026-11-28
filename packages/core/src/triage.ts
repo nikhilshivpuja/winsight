@@ -4,6 +4,7 @@ interface PlaybookRule {
   id: PlaybookId;
   summary: string;
   keywords: RegExp[];
+  fuzzyTerms: string[];
   probes: ProbeId[];
   defaultWindowHours: number;
 }
@@ -15,6 +16,7 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     keywords: [
       /\b(restart(?:ed|ing)?|reboot(?:ed|ing)?|shut\s?down|bsod|blue\s?screen|power\s?off|turned off|kernel[- ]?power)\b/i,
     ],
+    fuzzyTerms: ['restart', 'restarted', 'reboot', 'shutdown', 'bluescreen', 'kernel'],
     probes: ['restart_events', 'reliability_records', 'windows_update_history', 'minidump_metadata'],
     defaultWindowHours: 24,
   },
@@ -24,6 +26,7 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     keywords: [
       /\b(sleep|woke\s?up|wake\s?up|battery|drain(?:ed|ing)?|hibernat|modern standby|hot in (?:my )?bag|overnight)\b/i,
     ],
+    fuzzyTerms: ['battery', 'sleeping', 'hibernate', 'hibernation', 'overnight', 'standby'],
     probes: ['sleep_battery_report', 'wake_timers', 'restart_events'],
     defaultWindowHours: 48,
   },
@@ -34,6 +37,7 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     keywords: [
       /\b(game(?:s|ing)?|fps|stutter(?:ing)?|microstutter|frame\s?drop(?:s)?|framedrop(?:s)?|directx|dx11|dx12|dxgi|vulkan|shader(?:s)?|tdr|4101|nvlddmkm|amdkmdag|anti[- ]?cheat|easyanticheat|battleye|vanguard|vgk|vgc|steam|valorant|fortnite|apex|cs2|cyberpunk|elden\s?ring|hags|game\s?mode|gamedvr)\b/i,
     ],
+    fuzzyTerms: ['gaming', 'stutter', 'stuttering', 'directx', 'vulkan', 'shader', 'anticheat', 'vanguard'],
     probes: ['gaming_diagnostics', 'app_device_crashes', 'live_performance', 'predictive_health', 'restart_events'],
     defaultWindowHours: 48,
   },
@@ -43,16 +47,47 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     keywords: [
       /\b(slow|sluggish|lag(?:gy|ging)?|stutter|freez(?:e|ing)|unresponsive|fan(?:s)?\s?(?:loud|spin)|overheat|thermal|100%\s?(?:disk|cpu)|high\s?(?:cpu|ram|memory|disk))\b/i,
     ],
+    fuzzyTerms: ['sluggish', 'lagging', 'freeze', 'freezing', 'unresponsive', 'overheat', 'thermal'],
     probes: ['live_performance', 'boot_performance', 'reliability_records'],
     defaultWindowHours: 12,
   },
   {
     id: 'app_device_crash',
-    summary: 'Investigate app freezes/crashes, display/dock issues, input/biometrics, or hardware failing after updates',
+    summary:
+      'Investigate GPU/video artifacts, TDR resets, app freezes/crashes, display/dock issues, input/biometrics, or hardware failing after updates',
     keywords: [
-      /\b(crash(?:ed|es|ing)?|app\s?hang|not responding|wi-?fi|bluetooth|audio|sound|gpu|nvidia|amd|driver|display|monitor|screen|flicker|hdmi|displayport|usb-?c|thunderbolt|usb4|dock|touchpad|trackpad|keyboard|mouse|stylus|pen|touchscreen|webcam|camera|windows\s?hello|fingerprint|biometric|npu|chipset|sd\s?card|card\s?reader|printer|spooler|after (?:an? )?update)\b/i,
+      /\b(crash(?:ed|es|ing)?|app\s?hang|not responding|wi-?fi|bluetooth|audio|sound|gpu|graphics?(?:\s*cards?)?|video(?:\s*(?:card|window|playback|glitch|noise|artifact|corrupt\w*))?|vram|rtx|geforce|radeon|artifact(?:s|ing)?|glitch(?:es|ing)?|checkerboard|pixelat\w*|noise\s+pattern\w*|tearing|dwm|desktop\s+window\s+manager|nvidia|amd|driver(?:s)?|display|monitor|screen|flicker(?:ing)?|hdmi|displayport|usb-?c|thunderbolt|usb4|dock|touchpad|trackpad|keyboard|mouse|stylus|pen|touchscreen|webcam|camera|windows\s?hello|fingerprint|biometric|npu|chipset|sd\s?card|card\s?reader|printer|spooler|after (?:an? )?update)\b/i,
     ],
-    probes: ['app_device_crashes', 'reliability_records', 'windows_update_history'],
+    fuzzyTerms: [
+      'graphic',
+      'graphics',
+      'video',
+      'artifact',
+      'artifacts',
+      'glitch',
+      'checkerboard',
+      'nvidia',
+      'radeon',
+      'geforce',
+      'driver',
+      'drivers',
+      'display',
+      'monitor',
+      'flicker',
+      'bluetooth',
+      'touchpad',
+      'keyboard',
+      'camera',
+      'webcam',
+      'printer',
+    ],
+    probes: [
+      'app_device_crashes',
+      'gaming_diagnostics',
+      'predictive_health',
+      'reliability_records',
+      'windows_update_history',
+    ],
     defaultWindowHours: 48,
   },
   {
@@ -62,10 +97,70 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
       /\b(usb|thumb\s?drive|flash\s?drive|pen\s?drive|external\s?(?:drive|hdd|ssd)|disconnect(?:ed|ing)?|reconnect(?:ed|ing)?|surprise\s?remov|eject(?:ed|ing)?|nvme|stornvme|ssd|hdd|storage\s?(?:drive|error)|disk\s?(?:error|errors|reset|failing)|bad\s?(?:sector|block)|ntfs|smart\s+(?:status|health|error|errors|drive|disk|ssd|hdd))\b/i,
       /\bSMART\b/,
     ],
+    fuzzyTerms: ['disconnect', 'reconnect', 'storage', 'thumbdrive', 'pendrive'],
     probes: ['storage_usb_health', 'predictive_health', 'app_device_crashes', 'windows_update_history'],
     defaultWindowHours: 48,
   },
 ];
+
+/**
+ * Restricted Damerau-Levenshtein distance <= 1 checker for typo tolerance
+ * (e.g. "grpahic" -> "graphic", "batteyr" -> "battery").
+ */
+function isWithinOneEdit(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+
+  if (a.length === b.length) {
+    let diffs = 0;
+    const diffIdx: number[] = [];
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        diffs += 1;
+        diffIdx.push(i);
+        if (diffs > 2) return false;
+      }
+    }
+    if (diffs === 1) return true;
+    if (diffs === 2) {
+      const [i, j] = diffIdx;
+      return j === i + 1 && a[i] === b[j] && a[j] === b[i];
+    }
+    return false;
+  }
+
+  const shorter = a.length < b.length ? a : b;
+  const longer = a.length < b.length ? b : a;
+  let si = 0;
+  let li = 0;
+  let skipped = false;
+  while (si < shorter.length && li < longer.length) {
+    if (shorter[si] === longer[li]) {
+      si += 1;
+      li += 1;
+    } else if (!skipped) {
+      skipped = true;
+      li += 1;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function countFuzzyKeywordMatches(normalized: string, canonicalTerms: string[]): number {
+  const words = normalized
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 5);
+  let hits = 0;
+  for (const word of words) {
+    if (canonicalTerms.some((term) => isWithinOneEdit(word, term))) {
+      hits += 1;
+    }
+  }
+  return hits;
+}
 
 const UNSUPPORTED_HINTS: Array<{ pattern: RegExp; topic: string; explanation: string }> = [
   {
@@ -149,6 +244,17 @@ export function triageQuestion(question: string, now: Date = new Date()): Triage
     if (score > bestScore) {
       bestScore = score;
       bestRule = rule;
+    }
+  }
+
+  // If exact keywords miss (for example due to typos like "grpahic card"), fall back to edit-distance-1 matching
+  if (!bestRule) {
+    for (const rule of PLAYBOOK_RULES) {
+      const fuzzyScore = countFuzzyKeywordMatches(normalized, rule.fuzzyTerms);
+      if (fuzzyScore > bestScore) {
+        bestScore = fuzzyScore;
+        bestRule = rule;
+      }
     }
   }
 

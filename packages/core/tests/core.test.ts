@@ -305,6 +305,20 @@ describe('gaming diagnostics triage and verified state filtering', () => {
     expect(eacDecision.probes).toContain('gaming_diagnostics');
   });
 
+  it('routes graphics card errors, video noise patterns, and common typos like grpahic card to GPU probes', () => {
+    const typoQuery = triageQuestion(
+      'are there a lot of grpahic card errors logged because i see noise patterns in video windows i jump back too',
+    );
+    expect(typoQuery.playbook).toBe('app_device_crash');
+    expect(typoQuery.probes).toContain('app_device_crashes');
+    expect(typoQuery.probes).toContain('gaming_diagnostics');
+    expect(typoQuery.probes).toContain('predictive_health');
+
+    const explicitQuery = triageQuestion('Why are there checkerboard artifacts and glitches on my graphics card?');
+    expect(explicitQuery.playbook).toBe('app_device_crash');
+    expect(explicitQuery.probes).toContain('gaming_diagnostics');
+  });
+
   it('filters redundant HAGS and Game Mode recommendations when already in target state', () => {
     const raw = JSON.stringify({
       confidence: 'Likely',
