@@ -172,21 +172,31 @@ export function evaluatePredictiveSignals(input: {
     });
   }
 
-  const gpuEvents = events.filter(
-    (e) => e.eventId === 4101 || /LiveKernelReport/i.test(e.source),
+  const gpuDriverErrors = events.filter((e) =>
+    /\b(nvlddmkm|amdwddmg|amdkmdag)\b/i.test(e.source) || e.eventId === 4109,
   );
-  if (gpuEvents.length >= 2) {
+  const gpuEvents = events.filter(
+    (e) =>
+      e.eventId === 4101 ||
+      e.eventId === 4109 ||
+      /LiveKernelReport/i.test(e.source) ||
+      /\b(nvlddmkm|amdwddmg|amdkmdag)\b/i.test(e.source) ||
+      /\b(dwm\.exe|d3d11\.dll|d3d12\.dll|dxgi\.dll|vulkan-1\.dll|nvlddmkm|nvwgf2umx|amdwddmg|amdkmdag|aticfx64|amdxc64|igd10iumd)\b/i.test(
+        e.message,
+      ),
+  );
+  if (gpuDriverErrors.length >= 1 || gpuEvents.length >= 2) {
     warnings.push({
       ruleId: 'gpu_tdr_instability',
-      severity: 'medium',
-      title: 'Repeated GPU Driver Resets / Live Watchdog Dumps',
-      summary: `Detected ${gpuEvents.length} Display TDR resets or LiveKernelReports dumps recently.`,
-      predictedRisk: 'Upcoming game/app crashes, screen blackouts, or full system restarts.',
-      recommendedAction: 'Check for clean GPU driver updates or roll back a recent driver change.',
-      suggestedQuestion: 'Why is my GPU driver resetting (Display 4101 / LiveKernelReports)?',
+      severity: gpuDriverErrors.length >= 1 || gpuEvents.length >= 3 ? 'high' : 'medium',
+      title: 'Critical GPU Driver Errors / Display Resets Detected',
+      summary: `Detected ${gpuEvents.length} critical GPU event(s) (TDR resets, NVIDIA/AMD driver faults, DirectX/DWM crashes, or watchdog dumps) recently.`,
+      predictedRisk: 'Visual artifacts, application/game crashes, screen blackouts, or full system restarts.',
+      recommendedAction: 'Inspect Display 4101 / nvlddmkm / amdwddmg logs and perform a clean WHQL GPU driver reinstall.',
+      suggestedQuestion: 'Are my graphics card drivers or Display 4101 TDRs causing instability or visual artifacts?',
       evidenceSummary: gpuEvents
         .slice(0, 4)
-        .map((e) => `[${e.timestamp}] ${e.source}: ${e.message.slice(0, 140)}`),
+        .map((e) => `[${e.timestamp}] ${e.source}${e.eventId ? ` (${e.eventId})` : ''}: ${e.message.slice(0, 140)}`),
     });
   }
 

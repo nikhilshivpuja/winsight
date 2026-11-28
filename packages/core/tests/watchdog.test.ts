@@ -148,4 +148,69 @@ describe('evaluatePredictiveSignals', () => {
     expect(rules).not.toContain('memory_creep_leak');
     expect(rules).not.toContain('disk_saturation_trend');
   });
+
+  it('catches critical nvlddmkm driver faults and repeated DWM/DirectX crashes without triggering on random app crashes', () => {
+    const collectorWithNvFault: CollectorResponse = {
+      schemaVersion: '1.0',
+      os: 'windows',
+      osVersion: 'Windows 11',
+      machineContext: {},
+      collectedAt: new Date().toISOString(),
+      elevated: false,
+      results: [
+        {
+          probeId: 'predictive_health',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 14,
+          summary: {},
+          events: [
+            {
+              id: 'nv1',
+              timestamp: '2026-11-28T10:00:00Z',
+              source: 'nvlddmkm',
+              channel: 'System',
+              eventId: 153,
+              level: 'error',
+              message: 'The description for Event ID 153 from source nvlddmkm cannot be found.',
+            },
+          ],
+        },
+      ],
+    };
+
+    const nvWarnings = evaluatePredictiveSignals({ snapshots: [], collectorResponse: collectorWithNvFault });
+    expect(nvWarnings).toHaveLength(1);
+    expect(nvWarnings[0].ruleId).toBe('gpu_tdr_instability');
+    expect(nvWarnings[0].severity).toBe('high');
+
+    const collectorWithRandomAppCrash: CollectorResponse = {
+      ...collectorWithNvFault,
+      results: [
+        {
+          probeId: 'predictive_health',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 14,
+          summary: {},
+          events: [
+            {
+              id: 'app1',
+              timestamp: '2026-11-28T10:00:00Z',
+              source: 'Application Error',
+              channel: 'Application',
+              eventId: 1000,
+              level: 'error',
+              message: 'Faulting application name: notepad.exe, faulting module: ucrtbase.dll',
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      evaluatePredictiveSignals({ snapshots: [], collectorResponse: collectorWithRandomAppCrash }),
+    ).toHaveLength(0);
+  });
 });
