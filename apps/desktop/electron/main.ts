@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeImage, shell } from 'electron';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type {
@@ -24,23 +24,41 @@ let mainWindow: BrowserWindow | null = null;
 const storage = new WinSightStorage();
 let trayRecorder: TrayFlightRecorder;
 
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.winsight.desktop');
+}
+
+function loadWindowIcon(): Electron.NativeImage | string {
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(__dirname, '..', 'assets', 'icon.ico'),
+          path.join(__dirname, '..', 'assets', 'icon.png'),
+        ]
+      : [path.join(__dirname, '..', 'assets', 'icon.png')];
+
+  for (const candidate of candidates) {
+    const img = nativeImage.createFromPath(candidate);
+    if (!img.isEmpty()) {
+      return img;
+    }
+  }
+  return candidates[0];
+}
+
 function createWindow(): BrowserWindow {
   if (mainWindow && !mainWindow.isDestroyed()) {
     return mainWindow;
   }
 
+  const windowIcon = loadWindowIcon();
   mainWindow = new BrowserWindow({
     width: 1120,
     height: 780,
     minWidth: 860,
     minHeight: 620,
     title: 'WinSight',
-    icon: path.join(
-      __dirname,
-      '..',
-      'assets',
-      process.platform === 'win32' ? 'icon.ico' : 'icon.png',
-    ),
+    icon: windowIcon,
     backgroundColor: '#0f172a',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -48,6 +66,15 @@ function createWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  if (typeof windowIcon !== 'string') {
+    mainWindow.setIcon(windowIcon);
+  }
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && typeof windowIcon !== 'string') {
+      mainWindow.setIcon(windowIcon);
+    }
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -347,7 +374,6 @@ process.on('unhandledRejection', (reason) => {
 });
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('com.winsight.desktop');
   appLogger.info('app', 'WinSight starting up', { version: app.getVersion(), packaged: app.isPackaged });
   await storage.init();
   trayRecorder = new TrayFlightRecorder(
