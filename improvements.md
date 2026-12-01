@@ -94,3 +94,16 @@ Added dedicated gaming crash, stutter, and configuration telemetry across `@wins
   - Graphics registry state (`HwSchMode` HAGS toggle, `AutoGameModeEnabled`, `GameDVR_Enabled`), active power plan, and thermal zones
   - Recent `LiveKernelReports\WATCHDOG` / `%LOCALAPPDATA%\CrashDumps` `.dmp` timestamps and Steam `logs/*.txt` error tails
 - **Verified State Guardrails:** `extractVerifiedSystemState` and `filterRedundantRecommendations` check `hagsEnabled` and `gameModeEnabled` so WinSight never suggests toggling a setting that is already in the recommended state.
+
+---
+
+## 9. Deliberate Proactive Alerts Lifecycle & Repeat Tracking (Implemented)
+
+Upgraded the predictive alert lifecycle across `@winsight/shared`, `@winsight/core`, SQLite persistence, and the React UI:
+
+- **Sidebar Tabs & Tag Filters:** Split the left sidebar into **Questions** (`Asked Questions`) and **Alerts** (`Proactive Alerts`) with tag filters (`All`, `Active`, `Snoozed`, `Ignored`) and status/count pills (`Nx detected`, `Active` / `Snoozed 24h` / `Ignored`).
+- **Evidence Fingerprinting & Repeat History (`watchdog.ts`):** Tracks `occurrenceCount` and up to 100 `occurrenceTimestamps[]` per rule, deduplicated by underlying event ID/timestamp fingerprint (and 15-minute buckets for continuous Flight Recorder spikes) so background 5-minute scans never inflate counts on stale logs.
+- **Ignore 24h vs. Ignore Forever vs. Investigated:**
+  - **Ignore 24h (Count Repeats):** Silences notifications/banners for 24h while continuing to increment repeat counts and timestamps silently; only re-alerts if repeats occurred or new events arrive.
+  - **Ignore Forever / Un-ignore:** Permanently mutes banners/toasts while remaining filterable under the **Ignored** tag.
+  - **Investigate with AI:** Transitions the alert into **Questions** (`status: 'investigated'`, stamped with `investigatedAt`), ensuring the 48h/7d log window never re-triggers that alert unless newer incidents occur strictly after the investigation.

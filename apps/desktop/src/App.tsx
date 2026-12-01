@@ -4,6 +4,7 @@ import type {
   AppSettings,
   DeepDiveInput,
   DiagnosisResponse,
+  DismissAlertMode,
   EarlyWarning,
   TriageDecision,
 } from '@winsight/shared';
@@ -48,6 +49,9 @@ export function App() {
 
   const [history, setHistory] = useState<DiagnosisResponse[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<'questions' | 'alerts'>('questions');
+  const [alertTagFilter, setAlertTagFilter] = useState<'all' | 'active' | 'snoozed' | 'ignored'>('all');
+  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<EarlyWarning[]>([]);
   const [scanNotice, setScanNotice] = useState<{
     message: string;
@@ -217,7 +221,10 @@ export function App() {
       const diagnosis = await getPlatformBridge().investigateEarlyWarning(warning.id);
       setHistory((prev) => [diagnosis, ...prev]);
       setSelectedId(diagnosis.id);
-      setWarnings((prev) => prev.filter((w) => w.id !== warning.id));
+      setSelectedAlertId(null);
+      setSidebarTab('questions');
+      const updatedWarnings = await getPlatformBridge().listEarlyWarnings();
+      setWarnings(updatedWarnings);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to investigate early warning.');
     } finally {
@@ -226,10 +233,23 @@ export function App() {
     }
   }
 
-  async function handleDismissWarning(warningId: string) {
-    await getPlatformBridge().dismissEarlyWarning(warningId, 24);
-    setWarnings((prev) => prev.filter((w) => w.id !== warningId));
+  async function handleDismissWarning(warningId: string, mode: DismissAlertMode = 'snooze_24h') {
+    await getPlatformBridge().dismissEarlyWarning(warningId, mode);
+    const updatedWarnings = await getPlatformBridge().listEarlyWarnings();
+    setWarnings(updatedWarnings);
   }
+
+  const activeAlertsCount = warnings.filter((w) => w.status === 'active').length;
+  const snoozedAlertsCount = warnings.filter((w) => w.status === 'snoozed').length;
+  const ignoredAlertsCount = warnings.filter((w) => w.status === 'ignored').length;
+  const filteredAlerts =
+    alertTagFilter === 'all'
+      ? warnings
+      : warnings.filter((w) => w.status === alertTagFilter);
+  const selectedAlert =
+    sidebarTab === 'alerts'
+      ? filteredAlerts.find((w) => w.id === selectedAlertId) ?? filteredAlerts[0] ?? null
+      : null;
 
   const activeDiagnosis = history.find((item) => item.id === selectedId) ?? history[0] ?? null;
 
@@ -245,31 +265,114 @@ export function App() {
           <span>WinSight</span>
         </div>
 
-        <div>
-          <div className="sidebar-section-title">Recent Investigations</div>
-          <div className="history-list">
-            {history.length === 0 ? (
-              <div style={{ fontSize: '0.82rem', color: 'var(--muted)', padding: '6px 4px' }}>
-                No questions asked yet.
-              </div>
-            ) : (
-              history.map((item) => (
-                <button
-                  key={item.id}
-                  className={`history-item ${activeDiagnosis?.id === item.id ? 'active' : ''}`}
-                  onClick={() => setSelectedId(item.id)}
-                >
-                  <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {item.question}
-                  </div>
-                  <span className="history-meta">
-                    {item.confidence} • {new Date(item.createdAt).toLocaleTimeString()}
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
+        <div className="sidebar-tabs" role="tablist" aria-label="Sidebar Views">
+          <button
+            role="tab"
+            aria-selected={sidebarTab === 'questions'}
+            className={`sidebar-tab ${sidebarTab === 'questions' ? 'active' : ''}`}
+            onClick={() => setSidebarTab('questions')}
+          >
+            Questions ({history.length})
+          </button>
+          <button
+            role="tab"
+            aria-selected={sidebarTab === 'alerts'}
+            className={`sidebar-tab ${sidebarTab === 'alerts' ? 'active' : ''}`}
+            onClick={() => setSidebarTab('alerts')}
+          >
+            Alerts {activeAlertsCount > 0 ? `(${activeAlertsCount})` : warnings.length > 0 ? `(${warnings.length})` : '(0)'}
+          </button>
         </div>
+
+        {sidebarTab === 'questions' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            <div className="sidebar-section-title">Asked Questions</div>
+            <div className="history-list">
+              {history.length === 0 ? (
+                <div style={{ fontSize: '0.82rem', color: 'var(--muted)', padding: '6px 4px' }}>
+                  No questions asked yet.
+                </div>
+              ) : (
+                history.map((item) => (
+                  <button
+                    key={item.id}
+                    className={`history-item ${activeDiagnosis?.id === item.id ? 'active' : ''}`}
+                    onClick={() => setSelectedId(item.id)}
+                  >
+                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.question}
+                    </div>
+                    <span className="history-meta">
+                      {item.confidence} • {new Date(item.createdAt).toLocaleTimeString()}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            <div className="sidebar-section-title">Proactive Alerts</div>
+            <div className="tag-filters">
+              <button
+                className={`tag-pill ${alertTagFilter === 'all' ? 'active' : ''}`}
+                onClick={() => setAlertTagFilter('all')}
+              >
+                All ({warnings.length})
+              </button>
+              <button
+                className={`tag-pill ${alertTagFilter === 'active' ? 'active' : ''}`}
+                onClick={() => setAlertTagFilter('active')}
+              >
+                Active ({activeAlertsCount})
+              </button>
+              <button
+                className={`tag-pill ${alertTagFilter === 'snoozed' ? 'active' : ''}`}
+                onClick={() => setAlertTagFilter('snoozed')}
+              >
+                Snoozed ({snoozedAlertsCount})
+              </button>
+              <button
+                className={`tag-pill ${alertTagFilter === 'ignored' ? 'active' : ''}`}
+                onClick={() => setAlertTagFilter('ignored')}
+              >
+                Ignored ({ignoredAlertsCount})
+              </button>
+            </div>
+            <div className="history-list">
+              {filteredAlerts.length === 0 ? (
+                <div style={{ fontSize: '0.82rem', color: 'var(--muted)', padding: '6px 4px' }}>
+                  No proactive alerts match this tag.
+                </div>
+              ) : (
+                filteredAlerts.map((w) => {
+                  const count = w.occurrenceCount ?? Math.max(1, w.occurrenceTimestamps?.length ?? 1);
+                  const statusLabel =
+                    w.status === 'snoozed'
+                      ? 'Snoozed 24h'
+                      : w.status === 'ignored'
+                        ? 'Ignored'
+                        : 'Active';
+                  return (
+                    <button
+                      key={w.id}
+                      className={`history-item ${selectedAlert?.id === w.id ? 'active' : ''}`}
+                      onClick={() => setSelectedAlertId(w.id)}
+                    >
+                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {w.title}
+                      </div>
+                      <span className="history-meta">
+                        {statusLabel} • {count}x • {w.severity.toUpperCase()} •{' '}
+                        {new Date(w.lastSeenAt).toLocaleTimeString()}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
       </aside>
 
       <div className="main">
@@ -323,10 +426,11 @@ export function App() {
           )}
 
           <EarlyWarningsPanel
-            warnings={warnings}
+            warnings={selectedAlert ? [selectedAlert] : warnings}
+            showAllStatuses={Boolean(selectedAlert)}
             busy={busy}
             onInvestigate={(w) => void handleInvestigateWarning(w)}
-            onDismiss={(id) => void handleDismissWarning(id)}
+            onDismiss={(id, mode) => void handleDismissWarning(id, mode)}
           />
 
           <div className="hero">

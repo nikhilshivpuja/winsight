@@ -114,22 +114,122 @@ describe('evaluatePredictiveSignals', () => {
     const first = mergeAndFilterWatchdogWarnings(candidates, [], now);
     expect(first.toNotify).toHaveLength(1);
 
-    // Within 24h cooldown: still active in upserts, but no duplicate toast notification
+    // Within 24h cooldown & same evidence fingerprint: no duplicate upsert or toast
     const second = mergeAndFilterWatchdogWarnings(
       candidates,
       first.upserts,
       new Date('2026-11-26T16:00:00Z'),
     );
-    expect(second.upserts).toHaveLength(1);
+    expect(second.upserts).toHaveLength(0);
     expect(second.toNotify).toHaveLength(0);
 
-    // Dismissed until tomorrow: suppressed completely
-    const dismissed: EarlyWarning[] = [
-      { ...first.upserts[0], dismissedUntil: '2026-11-27T15:00:00Z', status: 'dismissed' },
+    // Snoozed for 24h: new episode increments occurrenceCount and records timestamp quietly
+    const snoozed: EarlyWarning[] = [
+      { ...first.upserts[0], dismissedUntil: '2026-11-27T15:00:00Z', status: 'snoozed' },
     ];
-    const third = mergeAndFilterWatchdogWarnings(candidates, dismissed, new Date('2026-11-26T18:00:00Z'));
-    expect(third.upserts).toHaveLength(0);
+    const laterCandidates = evaluatePredictiveSignals({
+      snapshots: Array.from({ length: 5 }, (_, i) =>
+        makeSnap(i + 30, {
+          capturedAt: new Date(Date.UTC(2026, 10, 26, 18, i)).toISOString(),
+          diskActivePercent: 97,
+        }),
+      ),
+    });
+    const third = mergeAndFilterWatchdogWarnings(laterCandidates, snoozed, new Date('2026-11-26T18:10:00Z'));
     expect(third.toNotify).toHaveLength(0);
+    expect(third.upserts).toHaveLength(1);
+    expect(third.upserts[0].status).toBe('snoozed');
+    expect(third.upserts[0].occurrenceCount).toBe(2);
+    expect(third.upserts[0].occurrenceTimestamps).toHaveLength(2);
+  });
+
+  it('tracks repeats while ignored forever without waking, and only re-alerts after investigation on newer events', () => {
+    const collectorA: CollectorResponse = {
+      schemaVersion: '1.0',
+      os: 'windows',
+      osVersion: 'Windows 11',
+      machineContext: {},
+      collectedAt: '2026-11-28T10:00:00Z',
+      elevated: false,
+      results: [
+        {
+          probeId: 'predictive_health',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 10,
+          summary: {},
+          events: [
+            {
+              id: 'nv1',
+              timestamp: '2026-11-28T10:00:00Z',
+              source: 'nvlddmkm',
+              channel: 'System',
+              eventId: 153,
+              level: 'error',
+              message: 'NV error 1',
+            },
+          ],
+        },
+      ],
+    };
+
+    const candA = evaluatePredictiveSignals({ snapshots: [], collectorResponse: collectorA });
+    const initial = mergeAndFilterWatchdogWarnings(candA, [], new Date('2026-11-28T10:05:00Z'));
+    expect(initial.upserts).toHaveLength(1);
+
+    // Investigated at 10:10 -> old 10:00 event must NOT re-trigger
+    const investigated: EarlyWarning[] = [
+      {
+        ...initial.upserts[0],
+        status: 'investigated',
+        investigatedAt: '2026-11-28T10:10:00Z',
+      },
+    ];
+    const staleScan = mergeAndFilterWatchdogWarnings(candA, investigated, new Date('2026-11-29T12:00:00Z'));
+    expect(staleScan.upserts).toHaveLength(0);
+    expect(staleScan.toNotify).toHaveLength(0);
+
+    // New event at 11:00 after investigation -> reactivates cleanly with count = 2
+    const collectorB: CollectorResponse = {
+      ...collectorA,
+      results: [
+        {
+          ...collectorA.results[0],
+          events: [
+            ...collectorA.results[0].events,
+            {
+              id: 'nv2',
+              timestamp: '2026-11-28T11:00:00Z',
+              source: 'nvlddmkm',
+              channel: 'System',
+              eventId: 153,
+              level: 'error',
+              message: 'NV error 2',
+            },
+          ],
+        },
+      ],
+    };
+    const candB = evaluatePredictiveSignals({ snapshots: [], collectorResponse: collectorB });
+    const reTriggered = mergeAndFilterWatchdogWarnings(candB, investigated, new Date('2026-11-28T11:05:00Z'));
+    expect(reTriggered.toNotify).toHaveLength(1);
+    expect(reTriggered.upserts[0].status).toBe('active');
+    expect(reTriggered.upserts[0].occurrenceCount).toBe(2);
+
+    // Ignored forever -> still logs new repeats silently without notifying or changing status
+    const ignoredForever: EarlyWarning[] = [
+      {
+        ...initial.upserts[0],
+        status: 'ignored',
+      },
+    ];
+    const ignoredRepeat = mergeAndFilterWatchdogWarnings(candB, ignoredForever, new Date('2026-11-28T11:05:00Z'));
+    expect(ignoredRepeat.toNotify).toHaveLength(0);
+    expect(ignoredRepeat.upserts).toHaveLength(1);
+    expect(ignoredRepeat.upserts[0].status).toBe('ignored');
+    expect(ignoredRepeat.upserts[0].occurrenceCount).toBe(2);
+    expect(ignoredRepeat.upserts[0].occurrenceTimestamps).toContain('2026-11-28T11:00:00Z');
   });
 
   it('excludes browsers, Steam, and Windows Update from memory-leak and disk-saturation false alarms', () => {

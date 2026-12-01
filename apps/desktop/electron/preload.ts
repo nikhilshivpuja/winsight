@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
   DeepDiveInput,
+  DismissAlertMode,
   LlmConfig,
   PlatformBridge,
   RunDiagnosisInput,
@@ -22,8 +23,8 @@ const bridge: PlatformBridge = {
   setTrayCollectorEnabled: (enabled: boolean) =>
     ipcRenderer.invoke('winsight:setTrayCollectorEnabled', enabled),
   listEarlyWarnings: () => ipcRenderer.invoke('winsight:listEarlyWarnings'),
-  dismissEarlyWarning: (warningId: string, snoozeHours?: number) =>
-    ipcRenderer.invoke('winsight:dismissEarlyWarning', warningId, snoozeHours),
+  dismissEarlyWarning: (warningId: string, mode?: DismissAlertMode) =>
+    ipcRenderer.invoke('winsight:dismissEarlyWarning', warningId, mode),
   runPredictiveScanNow: (elevated?: boolean) =>
     ipcRenderer.invoke('winsight:runPredictiveScanNow', elevated),
   investigateEarlyWarning: (warningId: string) =>

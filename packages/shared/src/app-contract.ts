@@ -44,6 +44,8 @@ export type PredictiveRuleId =
   | 'repeated_abrupt_power_loss';
 
 export type WarningSeverity = 'critical' | 'high' | 'medium';
+export type EarlyWarningStatus = 'active' | 'snoozed' | 'ignored' | 'investigated';
+export type DismissAlertMode = 'snooze_24h' | 'ignore_forever' | 'reactivate';
 
 export interface EarlyWarning {
   id: string;
@@ -59,7 +61,12 @@ export interface EarlyWarning {
   lastSeenAt: string;
   lastNotifiedAt?: string;
   dismissedUntil?: string;
-  status: 'active' | 'dismissed';
+  status: EarlyWarningStatus;
+  occurrenceCount?: number;
+  occurrenceTimestamps?: string[];
+  lastEvidenceFingerprint?: string;
+  investigatedAt?: string;
+  investigatedDiagnosisId?: string;
 }
 
 export interface TriageDecision {
@@ -177,7 +184,7 @@ export interface PlatformBridge {
   }>;
   setTrayCollectorEnabled(enabled: boolean): Promise<boolean>;
   listEarlyWarnings(): Promise<EarlyWarning[]>;
-  dismissEarlyWarning(warningId: string, snoozeHours?: number): Promise<void>;
+  dismissEarlyWarning(warningId: string, mode?: DismissAlertMode): Promise<void>;
   runPredictiveScanNow(elevated?: boolean): Promise<PredictiveScanSummary>;
   investigateEarlyWarning(warningId: string): Promise<DiagnosisResponse>;
   openExternalUrl(url: string): Promise<void>;

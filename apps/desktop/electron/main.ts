@@ -5,6 +5,7 @@ import type {
   AppSettings,
   CollectorResponse,
   DeepDiveInput,
+  DismissAlertMode,
   LlmConfig,
   RunDiagnosisInput,
 } from '@winsight/shared';
@@ -276,8 +277,8 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'winsight:dismissEarlyWarning',
-    (_event, warningId: string, snoozeHours = 24) =>
-      storage.dismissEarlyWarning(warningId, snoozeHours),
+    (_event, warningId: string, mode: DismissAlertMode = 'snooze_24h') =>
+      storage.dismissEarlyWarning(warningId, mode),
   );
 
   ipcMain.handle('winsight:runPredictiveScanNow', (_event, elevated = false) =>
@@ -315,7 +316,7 @@ function registerIpc(): void {
     });
 
     await storage.saveDiagnosis(diagnosis, audit, settings.auditRetentionDays);
-    await storage.dismissEarlyWarning(warningId, 24);
+    await storage.markWarningInvestigated(warningId, diagnosis.id);
     return diagnosis;
   });
 

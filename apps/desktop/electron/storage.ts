@@ -6,6 +6,7 @@ import type {
   AppSettings,
   AuditRecord,
   DiagnosisResponse,
+  DismissAlertMode,
   EarlyWarning,
   FlightRecorderSnapshot,
 } from '@winsight/shared';
@@ -281,21 +282,35 @@ export class WinSightStorage {
     }
   }
 
-  listEarlyWarnings(includeDismissed = false): EarlyWarning[] {
+  private normalizeWarning(raw: EarlyWarning): EarlyWarning {
+    const legacyStatus = raw.status as string;
+    const status: EarlyWarning['status'] =
+      legacyStatus === 'dismissed'
+        ? raw.dismissedUntil
+          ? 'snoozed'
+          : 'ignored'
+        : raw.status;
+    return {
+      ...raw,
+      status,
+      occurrenceCount: raw.occurrenceCount ?? Math.max(1, raw.occurrenceTimestamps?.length ?? 1),
+      occurrenceTimestamps:
+        raw.occurrenceTimestamps && raw.occurrenceTimestamps.length > 0
+          ? raw.occurrenceTimestamps
+          : [raw.lastSeenAt || raw.firstSeenAt],
+    };
+  }
+
+  listEarlyWarnings(includeInvestigated = false): EarlyWarning[] {
     const stmt = this.db.prepare(
       `SELECT payload_json FROM early_warnings ORDER BY last_seen_at DESC`,
     );
-    const nowMs = Date.now();
     const list: EarlyWarning[] = [];
     while (stmt.step()) {
       const row = stmt.getAsObject();
       try {
-        const w = JSON.parse(String(row.payload_json)) as EarlyWarning;
-        if (
-          !includeDismissed &&
-          w.dismissedUntil &&
-          Date.parse(w.dismissedUntil) > nowMs
-        ) {
+        const w = this.normalizeWarning(JSON.parse(String(row.payload_json)) as EarlyWarning);
+        if (!includeInvestigated && w.status === 'investigated') {
           continue;
         }
         list.push(w);
@@ -305,12 +320,24 @@ export class WinSightStorage {
     }
     stmt.free();
 
-    const rank: Record<EarlyWarning['severity'], number> = {
+    const statusRank: Record<EarlyWarning['status'], number> = {
+      active: 0,
+      snoozed: 1,
+      ignored: 2,
+      investigated: 3,
+    };
+    const sevRank: Record<EarlyWarning['severity'], number> = {
       critical: 0,
       high: 1,
       medium: 2,
     };
-    return list.sort((a, b) => rank[a.severity] - rank[b.severity]);
+    return list.sort((a, b) => {
+      const sDiff = statusRank[a.status] - statusRank[b.status];
+      if (sDiff !== 0) return sDiff;
+      const sevDiff = sevRank[a.severity] - sevRank[b.severity];
+      if (sevDiff !== 0) return sevDiff;
+      return b.lastSeenAt.localeCompare(a.lastSeenAt);
+    });
   }
 
   getEarlyWarningById(warningId: string): EarlyWarning | null {
@@ -323,20 +350,51 @@ export class WinSightStorage {
     const row = stmt.getAsObject();
     stmt.free();
     try {
-      return JSON.parse(String(row.payload_json)) as EarlyWarning;
+      return this.normalizeWarning(JSON.parse(String(row.payload_json)) as EarlyWarning);
     } catch {
       return null;
     }
   }
 
-  async dismissEarlyWarning(warningId: string, snoozeHours = 24): Promise<void> {
+  async dismissEarlyWarning(
+    warningId: string,
+    mode: DismissAlertMode = 'snooze_24h',
+  ): Promise<void> {
     const existing = this.getEarlyWarningById(warningId);
     if (!existing) return;
 
+    const updated: EarlyWarning =
+      mode === 'ignore_forever'
+        ? {
+            ...existing,
+            status: 'ignored',
+            dismissedUntil: undefined,
+          }
+        : mode === 'reactivate'
+          ? {
+              ...existing,
+              status: 'active',
+              dismissedUntil: undefined,
+            }
+          : {
+              ...existing,
+              status: 'snoozed',
+              dismissedUntil: new Date(Date.now() + 24 * 3_600_000).toISOString(),
+            };
+    await this.upsertEarlyWarnings([updated]);
+  }
+
+  async markWarningInvestigated(warningId: string, diagnosisId: string): Promise<void> {
+    const existing = this.getEarlyWarningById(warningId);
+    if (!existing) return;
+
+    const nowIso = new Date().toISOString();
     const updated: EarlyWarning = {
       ...existing,
-      status: 'dismissed',
-      dismissedUntil: new Date(Date.now() + snoozeHours * 3_600_000).toISOString(),
+      status: 'investigated',
+      dismissedUntil: undefined,
+      investigatedAt: nowIso,
+      investigatedDiagnosisId: diagnosisId,
     };
     await this.upsertEarlyWarnings([updated]);
   }
