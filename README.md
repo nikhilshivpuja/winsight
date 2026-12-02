@@ -5,10 +5,10 @@
 
   <p>
     <a href="#why-winsight">Why WinSight</a> •
+    <a href="#quick-start-windows-users">Download &amp; Install</a> •
     <a href="#privacy--transparency">Privacy &amp; Audit</a> •
     <a href="#diagnostic-probes">13 Native Probes</a> •
-    <a href="#quick-start-developers">Quick Start</a> •
-    <a href="#building-the-windows-installer">Windows Installer</a>
+    <a href="#quick-start-developers">Developers</a>
   </p>
 </div>
 
@@ -83,6 +83,23 @@ winsight/
 ├── collectors/windows/    # .NET 8 C# WinSight.Collector CLI outputting normalized JSON over stdout/file
 └── apps/desktop/          # Electron + React + sql.js SQLite desktop shell & DPAPI credential store
 ```
+
+---
+
+## Quick Start (Windows Users)
+
+No coding, Node.js, or `.NET` runtime installation required — the Windows installer bundles everything inside.
+
+1. **Download the Installer:** Grab the latest `WinSight Setup <version>.exe` from the **[GitHub Releases](https://github.com/nikhilshivpuja/winsight/releases)** page.
+2. **Run Setup:** Double-click `WinSight Setup <version>.exe`.
+   - *Windows SmartScreen note:* Because WinSight is currently an unsigned open-source build, Windows Defender SmartScreen may show **"Windows protected your PC"** on first launch. Click **More info → Run anyway** (or verify the checksum / build from source below).
+3. **Complete 30-Second Setup:** Launch **WinSight** from your Desktop or Start Menu:
+   - Pick an AI provider (**OpenRouter** recommended for 1-key setup, **OpenAI / Anthropic / Gemini**, or **Local LLM** with `Ollama` for 100% offline use).
+   - API keys are encrypted locally using Windows DPAPI.
+4. **Ask or Inspect Immediately:**
+   - Click a starter question or type what went wrong in plain English (e.g., *"Why did my laptop restart half an hour ago?"* or *"Why is my game stuttering with DirectX errors?"*).
+   - Click **PC Specs** in the top bar for instant hardware details with zero AI tokens, or **Health Scan** for an instant local check for early `WHEA`, `SMART`, or GPU driver errors.
+   - *(Optional)* Enable **Tray Flight Recorder** in **Settings** to catch intermittent slowdowns, thermal throttling, or repeat GPU resets passively in the **Alerts** tab.
 
 ---
 
