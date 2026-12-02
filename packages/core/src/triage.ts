@@ -101,6 +101,16 @@ const PLAYBOOK_RULES: PlaybookRule[] = [
     probes: ['storage_usb_health', 'predictive_health', 'app_device_crashes', 'windows_update_history'],
     defaultWindowHours: 48,
   },
+  {
+    id: 'hardware_info',
+    summary: 'Inspect detailed native Windows PC hardware specs, RAM layout, motherboard, BIOS, and security state',
+    keywords: [
+      /\b(pc\s+specs?|system\s+info|hardware\s+(?:specs?|info|inventory)|specifications?|what\s+(?:cpu|processor|gpu|graphics\s+card|ram|memory|motherboard|board|bios|monitor|refresh\s+rate|specs?)|how\s+much\s+(?:ram|memory|vram)|ram\s+(?:speed|slots?|sticks?|mhz|mt\/s)|dimm(?:s)?|motherboard|baseboard|bios\s+version|secure\s+boot|tpm\s+(?:version|status)|xmp|expo|cpu\s+cores)\b/i,
+    ],
+    fuzzyTerms: ['specifications', 'motherboard', 'baseboard'],
+    probes: ['hardware_inventory'],
+    defaultWindowHours: 1,
+  },
 ];
 
 /**

@@ -34,6 +34,7 @@ const bridge: PlatformBridge = {
     ipcRenderer.invoke('winsight:testLlmConnection', config),
   getAppLogs: () => ipcRenderer.invoke('winsight:getAppLogs'),
   openAppLogsFolder: () => ipcRenderer.invoke('winsight:openAppLogsFolder'),
+  getHardwareSpecs: () => ipcRenderer.invoke('winsight:getHardwareSpecs'),
 };
 
 contextBridge.exposeInMainWorld('winsight', bridge);

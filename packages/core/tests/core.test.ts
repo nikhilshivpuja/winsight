@@ -317,6 +317,10 @@ describe('gaming diagnostics triage and verified state filtering', () => {
     const explicitQuery = triageQuestion('Why are there checkerboard artifacts and glitches on my graphics card?');
     expect(explicitQuery.playbook).toBe('app_device_crash');
     expect(explicitQuery.probes).toContain('gaming_diagnostics');
+
+    const specsQuery = triageQuestion('What motherboard and RAM speed do I have?');
+    expect(specsQuery.playbook).toBe('hardware_info');
+    expect(specsQuery.probes).toEqual(['hardware_inventory']);
   });
 
   it('filters redundant HAGS and Game Mode recommendations when already in target state', () => {

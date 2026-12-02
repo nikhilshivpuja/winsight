@@ -78,7 +78,20 @@ export class WinSightStorage {
     this.dbPath = path.join(userData, 'winsight.db');
     this.settingsPath = path.join(userData, 'settings.json');
 
-    const SQL = await initSqlJs();
+    let wasmDir: string | null = null;
+    try {
+      wasmDir = path.join(path.dirname(require.resolve('sql.js/package.json')), 'dist');
+    } catch {
+      wasmDir = null;
+    }
+
+    const SQL = await initSqlJs(
+      wasmDir
+        ? {
+            locateFile: (file: string) => path.join(wasmDir!, file),
+          }
+        : undefined,
+    );
     try {
       const fileBuf = await fs.readFile(this.dbPath);
       this.db = new SQL.Database(fileBuf);

@@ -44,13 +44,41 @@ public sealed record HardwareDeviceInfo
     public string? PnpDeviceId { get; init; }
 }
 
+public sealed record RamModuleInfo
+{
+    public string? Slot { get; init; }
+    public double CapacityGb { get; init; }
+    public int? ConfiguredSpeedMhz { get; init; }
+    public string? Manufacturer { get; init; }
+    public string? PartNumber { get; init; }
+}
+
+public sealed record DisplayModeInfo
+{
+    public required string Name { get; init; }
+    public string? Resolution { get; init; }
+    public int? RefreshRateHz { get; init; }
+    public double? VramGb { get; init; }
+}
+
 public sealed record HardwareProfile
 {
     public string? Manufacturer { get; init; }
     public string? Model { get; init; }
+    public string? MotherboardManufacturer { get; init; }
+    public string? MotherboardModel { get; init; }
     public string? BiosVersion { get; init; }
+    public string? OsBuild { get; init; }
     public string? CpuName { get; init; }
+    public int? CpuCores { get; init; }
+    public int? CpuThreads { get; init; }
+    public int? CpuMaxClockMhz { get; init; }
     public double? TotalRamGb { get; init; }
+    public int? RamTotalSlots { get; init; }
+    public List<RamModuleInfo>? RamModules { get; init; }
+    public List<DisplayModeInfo>? DisplayModes { get; init; }
+    public bool? SecureBootEnabled { get; init; }
+    public bool? TpmPresent { get; init; }
     public List<HardwareDeviceInfo>? Gpus { get; init; }
     public List<HardwareDeviceInfo>? NetworkAdapters { get; init; }
     public List<HardwareDeviceInfo>? BluetoothAndAudio { get; init; }

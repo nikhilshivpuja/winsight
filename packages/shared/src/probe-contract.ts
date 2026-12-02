@@ -5,6 +5,7 @@ export type PlaybookId =
   | 'app_device_crash'
   | 'storage_usb'
   | 'gaming_performance'
+  | 'hardware_info'
   | 'missing_probe';
 
 export type ProbeId =
@@ -19,7 +20,8 @@ export type ProbeId =
   | 'app_device_crashes'
   | 'predictive_health'
   | 'storage_usb_health'
-  | 'gaming_diagnostics';
+  | 'gaming_diagnostics'
+  | 'hardware_inventory';
 
 export type EventLevel = 'critical' | 'error' | 'warning' | 'info';
 
@@ -74,12 +76,38 @@ export interface HardwareDeviceInfo {
   pnpDeviceId?: string;
 }
 
+export interface RamModuleInfo {
+  slot?: string;
+  capacityGb: number;
+  configuredSpeedMhz?: number;
+  manufacturer?: string;
+  partNumber?: string;
+}
+
+export interface DisplayModeInfo {
+  name: string;
+  resolution?: string;
+  refreshRateHz?: number;
+  vramGb?: number;
+}
+
 export interface HardwareProfile {
   manufacturer?: string;
   model?: string;
+  motherboardManufacturer?: string;
+  motherboardModel?: string;
   biosVersion?: string;
+  osBuild?: string;
   cpuName?: string;
+  cpuCores?: number;
+  cpuThreads?: number;
+  cpuMaxClockMhz?: number;
   totalRamGb?: number;
+  ramTotalSlots?: number;
+  ramModules?: RamModuleInfo[];
+  displayModes?: DisplayModeInfo[];
+  secureBootEnabled?: boolean;
+  tpmPresent?: boolean;
   gpus?: HardwareDeviceInfo[];
   networkAdapters?: HardwareDeviceInfo[];
   bluetoothAndAudio?: HardwareDeviceInfo[];
@@ -208,5 +236,12 @@ export const PROBE_CATALOG: Record<ProbeId, ProbeDefinition> = {
     requiresAdmin: false,
     adminReason:
       'Reads DirectX/Vulkan/game crashes, Display 4101 TDRs, anti-cheat service errors, HAGS/Game Mode settings, and recent crash metadata.',
+  },
+  hardware_inventory: {
+    id: 'hardware_inventory',
+    title: 'Hardware Specifications & System Inventory',
+    requiresAdmin: false,
+    adminReason:
+      'Reads motherboard, CPU cores/clock, RAM DIMM slots/speed, GPUs, monitors, Secure Boot/TPM, and storage drive specs via native Windows WMI/Registry.',
   },
 };

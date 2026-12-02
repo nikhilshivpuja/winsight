@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Loader2, Radar, Send, Settings } from 'lucide-react';
+import { Activity, Cpu, Loader2, Radar, Send, Settings } from 'lucide-react';
 import type {
   AppSettings,
   DeepDiveInput,
@@ -12,6 +12,7 @@ import logoUrl from '../assets/icon.png';
 import { getPlatformBridge } from './bridge';
 import { DiagnosisCard } from './components/DiagnosisCard';
 import { EarlyWarningsPanel } from './components/EarlyWarningsPanel';
+import { HardwareSpecsModal } from './components/HardwareSpecsModal';
 import { PermissionCard } from './components/PermissionCard';
 import { SettingsModal } from './components/SettingsModal';
 
@@ -33,6 +34,7 @@ const LOADING_STAGES = [
 export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showSpecs, setShowSpecs] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
   const [question, setQuestion] = useState('');
@@ -395,6 +397,15 @@ export function App() {
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               className="btn"
+              disabled={busy}
+              onClick={() => setShowSpecs(true)}
+              title="Inspect native Windows CPU, RAM slots, motherboard, GPU, and security specs with zero AI usage"
+            >
+              <Cpu size={15} />
+              PC Specs
+            </button>
+            <button
+              className="btn"
               disabled={scanningHealth || busy}
               onClick={() => void handleRunHealthScan()}
               title="Run zero-AI-cost predictive check for WHEA, SMART/disk, GPU TDR, and throttling warnings"
@@ -539,6 +550,8 @@ export function App() {
           }}
         />
       )}
+
+      {showSpecs && <HardwareSpecsModal onClose={() => setShowSpecs(false)} />}
     </div>
   );
 }

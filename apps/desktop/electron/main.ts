@@ -363,6 +363,14 @@ function registerIpc(): void {
     const dir = appLogger.getLogDir();
     await shell.openPath(dir);
   });
+
+  ipcMain.handle('winsight:getHardwareSpecs', async () => {
+    const res = await runWindowsCollector(
+      { probes: ['hardware_inventory'], windowHours: 1 },
+      false,
+    );
+    return res.hardwareProfile ?? {};
+  });
 }
 
 process.on('uncaughtException', (err) => {

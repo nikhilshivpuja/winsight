@@ -10,7 +10,9 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "collector:build": "dotnet build collectors/windows/WinSight.Collector.csproj -c Release",
-    "collector:test": "dotnet test collectors/windows/WinSight.Collector.Tests/WinSight.Collector.Tests.csproj"
+    "collector:publish": "dotnet publish collectors/windows/WinSight.Collector.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true",
+    "collector:test": "dotnet test collectors/windows/WinSight.Collector.Tests/WinSight.Collector.Tests.csproj",
+    "package:win": "pnpm run collector:publish && pnpm --filter @winsight/desktop package:win"
   },
   "devDependencies": {
     "typescript": "^5.7.2",

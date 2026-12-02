@@ -107,3 +107,11 @@ Upgraded the predictive alert lifecycle across `@winsight/shared`, `@winsight/co
   - **Ignore 24h (Count Repeats):** Silences notifications/banners for 24h while continuing to increment repeat counts and timestamps silently; only re-alerts if repeats occurred or new events arrive.
   - **Ignore Forever / Un-ignore:** Permanently mutes banners/toasts while remaining filterable under the **Ignored** tag.
   - **Investigate with AI:** Transitions the alert into **Questions** (`status: 'investigated'`, stamped with `investigatedAt`), ensuring the 48h/7d log window never re-triggers that alert unless newer incidents occur strictly after the investigation.
+
+---
+
+## 10. Native Windows Hardware Specs Module & Installer Packaging (Implemented)
+
+- **Native Specs Collector (`HardwareInventoryProbe.cs` & `ProbeHelpers.CollectHardwareProfile`):** Reads `Win32_BaseBoard` (motherboard manufacturer/model), `Win32_PhysicalMemory` & `Win32_PhysicalMemoryArray` (per-DIMM capacity, `MT/s` clock speed, slots), CPU cores/threads/max clock, `Win32_VideoController` display resolution/refresh rate/VRAM, OS build, Secure Boot (`UEFISecureBootEnabled`), TPM state, and `MSFT_PhysicalDisk` drives cleanly without third-party utilities.
+- **Triage & UI (`hardware_info` & `HardwareSpecsModal.tsx`):** Routes spec/RAM/motherboard/BIOS/TPM/Secure Boot questions to `hardware_inventory` and adds a zero-AI-cost **PC Specs** modal in the topbar with one-click **Copy Specs**.
+- **NSIS Installer Pipeline (`package:win`):** Resolves `sql-wasm.wasm` cleanly inside packaged Electron ASAR bundles, publishes `WinSight.Collector` self-contained single-file for `win-x64`, and packages a wizard-style NSIS `.exe` installer via `electron-builder`.

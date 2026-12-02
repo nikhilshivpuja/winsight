@@ -282,9 +282,20 @@ internal static class ProbeHelpers
     {
         string? manufacturer = null;
         string? model = null;
+        string? motherboardManufacturer = null;
+        string? motherboardModel = null;
         string? biosVersion = null;
+        string? osBuild = null;
         string? cpuName = null;
+        int? cpuCores = null;
+        int? cpuThreads = null;
+        int? cpuMaxClockMhz = null;
         double? totalRamGb = null;
+        int? ramTotalSlots = null;
+        var ramModules = new List<RamModuleInfo>();
+        var displayModes = new List<DisplayModeInfo>();
+        bool? secureBootEnabled = null;
+        bool? tpmPresent = null;
 
         try
         {
@@ -303,6 +314,17 @@ internal static class ProbeHelpers
 
         try
         {
+            var bb = QueryWmi("SELECT Manufacturer, Product FROM Win32_BaseBoard").FirstOrDefault();
+            if (bb != null)
+            {
+                motherboardManufacturer = bb.GetValueOrDefault("Manufacturer")?.ToString()?.Trim();
+                motherboardModel = bb.GetValueOrDefault("Product")?.ToString()?.Trim();
+            }
+        }
+        catch { /* ignore */ }
+
+        try
+        {
             var bios = QueryWmi("SELECT SMBIOSBIOSVersion FROM Win32_BIOS").FirstOrDefault();
             biosVersion = bios?.GetValueOrDefault("SMBIOSBIOSVersion")?.ToString()?.Trim();
         }
@@ -310,12 +332,59 @@ internal static class ProbeHelpers
 
         try
         {
-            var cpu = QueryWmi("SELECT Name FROM Win32_Processor").FirstOrDefault();
-            cpuName = cpu?.GetValueOrDefault("Name")?.ToString()?.Trim();
+            var cpu = QueryWmi("SELECT Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed FROM Win32_Processor").FirstOrDefault();
+            if (cpu != null)
+            {
+                cpuName = cpu.GetValueOrDefault("Name")?.ToString()?.Trim();
+                if (cpu.GetValueOrDefault("NumberOfCores") is IConvertible cores) cpuCores = Convert.ToInt32(cores);
+                if (cpu.GetValueOrDefault("NumberOfLogicalProcessors") is IConvertible threads) cpuThreads = Convert.ToInt32(threads);
+                if (cpu.GetValueOrDefault("MaxClockSpeed") is IConvertible clk) cpuMaxClockMhz = Convert.ToInt32(clk);
+            }
         }
         catch { /* ignore */ }
 
-        // Registry fallback for restricted/non-WMI environments
+        try
+        {
+            var memArr = QueryWmi("SELECT MemoryDevices FROM Win32_PhysicalMemoryArray").FirstOrDefault();
+            if (memArr?.GetValueOrDefault("MemoryDevices") is IConvertible slots)
+            {
+                ramTotalSlots = Convert.ToInt32(slots);
+            }
+            foreach (var dimm in QueryWmi("SELECT DeviceLocator, BankLabel, Capacity, ConfiguredClockSpeed, Speed, Manufacturer, PartNumber FROM Win32_PhysicalMemory"))
+            {
+                if (dimm.GetValueOrDefault("Capacity") is not IConvertible capObj) continue;
+                double capGb = Math.Round(Convert.ToDouble(capObj) / (1024.0 * 1024.0 * 1024.0), 1);
+                if (capGb <= 0) continue;
+
+                int? spd = null;
+                if (dimm.GetValueOrDefault("ConfiguredClockSpeed") is IConvertible cfgSpd && Convert.ToInt32(cfgSpd) > 0)
+                {
+                    spd = Convert.ToInt32(cfgSpd);
+                }
+                else if (dimm.GetValueOrDefault("Speed") is IConvertible ratedSpd && Convert.ToInt32(ratedSpd) > 0)
+                {
+                    spd = Convert.ToInt32(ratedSpd);
+                }
+
+                string? slot = dimm.GetValueOrDefault("DeviceLocator")?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(slot))
+                {
+                    slot = dimm.GetValueOrDefault("BankLabel")?.ToString()?.Trim();
+                }
+
+                ramModules.Add(new RamModuleInfo
+                {
+                    Slot = slot,
+                    CapacityGb = capGb,
+                    ConfiguredSpeedMhz = spd,
+                    Manufacturer = dimm.GetValueOrDefault("Manufacturer")?.ToString()?.Trim(),
+                    PartNumber = dimm.GetValueOrDefault("PartNumber")?.ToString()?.Trim()
+                });
+            }
+        }
+        catch { /* ignore */ }
+
+        // Registry fallback for restricted/non-WMI environments & OS build
         try
         {
             using var biosKey = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
@@ -323,17 +392,56 @@ internal static class ProbeHelpers
             {
                 manufacturer ??= biosKey.GetValue("SystemManufacturer")?.ToString()?.Trim();
                 model ??= biosKey.GetValue("SystemProductName")?.ToString()?.Trim();
+                motherboardManufacturer ??= biosKey.GetValue("BaseBoardManufacturer")?.ToString()?.Trim();
+                motherboardModel ??= biosKey.GetValue("BaseBoardProduct")?.ToString()?.Trim();
                 biosVersion ??= biosKey.GetValue("BIOSVersion")?.ToString()?.Trim();
             }
             using var cpuKey = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
             cpuName ??= cpuKey?.GetValue("ProcessorNameString")?.ToString()?.Trim();
+
+            using var ntKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+            if (ntKey != null)
+            {
+                string? displayVer = ntKey.GetValue("DisplayVersion")?.ToString()?.Trim();
+                string? build = ntKey.GetValue("CurrentBuild")?.ToString()?.Trim();
+                string? ubr = ntKey.GetValue("UBR")?.ToString()?.Trim();
+                string? product = ntKey.GetValue("ProductName")?.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(build))
+                {
+                    if (int.TryParse(build, out int buildNum) && buildNum >= 22000 &&
+                        !string.IsNullOrWhiteSpace(product) && product.Contains("Windows 10", StringComparison.OrdinalIgnoreCase))
+                    {
+                        product = product.Replace("Windows 10", "Windows 11", StringComparison.OrdinalIgnoreCase);
+                    }
+                    osBuild = $"{product ?? "Windows"} {displayVer} (Build {build}{(string.IsNullOrWhiteSpace(ubr) ? "" : $".{ubr}")})".Replace("  ", " ").Trim();
+                }
+            }
+
+            cpuThreads ??= Environment.ProcessorCount;
+            if (!totalRamGb.HasValue)
+            {
+                long availBytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+                if (availBytes > 0)
+                {
+                    totalRamGb = Math.Round(availBytes / (1024.0 * 1024.0 * 1024.0), 1);
+                }
+            }
+
+            using var sbKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State");
+            if (sbKey?.GetValue("UEFISecureBootEnabled") is IConvertible sbVal)
+            {
+                secureBootEnabled = Convert.ToInt32(sbVal) == 1;
+            }
+
+            using var tpmKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\TPM\WMI");
+            tpmPresent = tpmKey != null;
         }
         catch { /* ignore */ }
 
         var gpus = new List<HardwareDeviceInfo>();
         try
         {
-            foreach (var gpu in QueryWmi("SELECT Name, DriverVersion, PNPDeviceID FROM Win32_VideoController"))
+            foreach (var gpu in QueryWmi("SELECT Name, DriverVersion, PNPDeviceID, AdapterRAM, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController"))
             {
                 string? name = gpu.GetValueOrDefault("Name")?.ToString()?.Trim();
                 if (string.IsNullOrWhiteSpace(name)) continue;
@@ -344,6 +452,30 @@ internal static class ProbeHelpers
                     DriverVersion = gpu.GetValueOrDefault("DriverVersion")?.ToString()?.Trim(),
                     PnpDeviceId = gpu.GetValueOrDefault("PNPDeviceID")?.ToString()?.Trim()
                 });
+
+                int? hz = gpu.GetValueOrDefault("CurrentRefreshRate") is IConvertible r && Convert.ToInt32(r) > 0
+                    ? Convert.ToInt32(r)
+                    : null;
+                int? wPx = gpu.GetValueOrDefault("CurrentHorizontalResolution") is IConvertible wVal && Convert.ToInt32(wVal) > 0
+                    ? Convert.ToInt32(wVal)
+                    : null;
+                int? hPx = gpu.GetValueOrDefault("CurrentVerticalResolution") is IConvertible hVal && Convert.ToInt32(hVal) > 0
+                    ? Convert.ToInt32(hVal)
+                    : null;
+                double? vramGb = gpu.GetValueOrDefault("AdapterRAM") is IConvertible vVal && Convert.ToDouble(vVal) > 0
+                    ? Math.Round(Convert.ToDouble(vVal) / (1024.0 * 1024.0 * 1024.0), 1)
+                    : null;
+
+                if (wPx.HasValue && hPx.HasValue || hz.HasValue || vramGb.HasValue)
+                {
+                    displayModes.Add(new DisplayModeInfo
+                    {
+                        Name = name,
+                        Resolution = wPx.HasValue && hPx.HasValue ? $"{wPx}x{hPx}" : null,
+                        RefreshRateHz = hz,
+                        VramGb = vramGb
+                    });
+                }
             }
         }
         catch { /* ignore */ }
@@ -547,9 +679,20 @@ internal static class ProbeHelpers
         {
             Manufacturer = manufacturer,
             Model = model,
+            MotherboardManufacturer = motherboardManufacturer,
+            MotherboardModel = motherboardModel,
             BiosVersion = biosVersion,
+            OsBuild = osBuild,
             CpuName = cpuName,
+            CpuCores = cpuCores,
+            CpuThreads = cpuThreads,
+            CpuMaxClockMhz = cpuMaxClockMhz,
             TotalRamGb = totalRamGb,
+            RamTotalSlots = ramTotalSlots,
+            RamModules = ramModules.Count > 0 ? ramModules : null,
+            DisplayModes = displayModes.Count > 0 ? displayModes : null,
+            SecureBootEnabled = secureBootEnabled,
+            TpmPresent = tpmPresent,
             Gpus = gpus.Count > 0 ? gpus : null,
             NetworkAdapters = network.Count > 0 ? network : null,
             BluetoothAndAudio = btAudio.Count > 0 ? btAudio : null,

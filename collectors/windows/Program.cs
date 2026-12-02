@@ -94,7 +94,8 @@ internal static class Program
             new AppDeviceCrashesProbe(),
             new PredictiveHealthProbe(),
             new StorageUsbHealthProbe(),
-            new GamingDiagnosticsProbe()
+            new GamingDiagnosticsProbe(),
+            new HardwareInventoryProbe()
         ];
 
         return probes.ToDictionary(p => p.ProbeId, StringComparer.OrdinalIgnoreCase);

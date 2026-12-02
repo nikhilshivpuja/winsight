@@ -1,4 +1,4 @@
-import type { FlightRecorderSnapshot, PlaybookId, ProbeId } from './probe-contract.js';
+import type { FlightRecorderSnapshot, HardwareProfile, PlaybookId, ProbeId } from './probe-contract.js';
 
 export type LlmProviderType = 'openrouter' | 'openai' | 'anthropic' | 'gemini' | 'local';
 
@@ -191,4 +191,5 @@ export interface PlatformBridge {
   testLlmConnection(config: LlmConfig): Promise<{ ok: boolean; message: string }>;
   getAppLogs(): Promise<AppLogsSnapshot>;
   openAppLogsFolder(): Promise<void>;
+  getHardwareSpecs(): Promise<HardwareProfile>;
 }
