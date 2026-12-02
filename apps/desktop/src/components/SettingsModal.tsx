@@ -1,6 +1,13 @@
 import { useState } from 'react';
-import { FileText, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react';
-import type { AppLogsSnapshot, AppSettings, LlmProviderType, SearchProviderType } from '@winsight/shared';
+import { Check, Copy, FileText, FolderOpen, Mail, RefreshCw, Trash2, X } from 'lucide-react';
+import {
+  OFFICIAL_FEEDBACK_EMAIL,
+  type AppLogsSnapshot,
+  type AppSettings,
+  type LlmProviderType,
+  type SearchProviderType,
+} from '@winsight/shared';
+import { buildGeneralFeedbackMailto } from '@winsight/core';
 import { getPlatformBridge } from '../bridge';
 
 interface Props {
@@ -31,6 +38,7 @@ export function SettingsModal({
   const [testing, setTesting] = useState(false);
   const [appLogs, setAppLogs] = useState<AppLogsSnapshot | null>(null);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
   async function handleLoadLogs() {
     setLoadingLogs(true);
@@ -247,12 +255,36 @@ export function SettingsModal({
         </div>
 
         <div className="field">
-          <label>Missing-Probe Feedback Email</label>
-          <input
-            className="text-field"
-            value={draft.feedbackEmail}
-            onChange={(e) => setDraft((prev) => ({ ...prev, feedbackEmail: e.target.value }))}
-          />
+          <label>Official Feedback &amp; Probe Request Email (Locked)</label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              className="text-field"
+              style={{ flex: '1 1 220px', opacity: 0.8, cursor: 'not-allowed' }}
+              value={OFFICIAL_FEEDBACK_EMAIL}
+              readOnly
+              disabled
+            />
+            <button
+              className="btn"
+              onClick={() => {
+                void navigator.clipboard.writeText(OFFICIAL_FEEDBACK_EMAIL);
+                setCopiedEmail(true);
+                setTimeout(() => setCopiedEmail(false), 1800);
+              }}
+            >
+              {copiedEmail ? <Check size={14} color="#34d399" /> : <Copy size={14} />}
+              {copiedEmail ? 'Copied' : 'Copy Email'}
+            </button>
+            <button
+              className="btn"
+              onClick={() => void getPlatformBridge().openExternalUrl(buildGeneralFeedbackMailto())}
+            >
+              <Mail size={14} /> Send Feedback
+            </button>
+          </div>
+          <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+            Uses your default email client with tag [WinSight][Feedback], or copy the address into Gmail/webmail.
+          </span>
         </div>
 
         <hr style={{ borderColor: 'var(--border)', margin: '16px 0' }} />

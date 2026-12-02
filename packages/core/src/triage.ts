@@ -1,4 +1,10 @@
-import { PROBE_CATALOG, type PlaybookId, type ProbeId, type TriageDecision } from '@winsight/shared';
+import {
+  OFFICIAL_FEEDBACK_EMAIL,
+  PROBE_CATALOG,
+  type PlaybookId,
+  type ProbeId,
+  type TriageDecision,
+} from '@winsight/shared';
 
 interface PlaybookRule {
   id: PlaybookId;
@@ -304,14 +310,16 @@ export function triageQuestion(question: string, now: Date = new Date()): Triage
 }
 
 export function buildMissingProbeMailto(
-  feedbackEmail: string,
+  _feedbackEmail: string,
   topic: string,
   osVersion: string,
 ): string {
-  const safeRecipient = feedbackEmail.trim() || 'feedback@winsight.local';
-  const subject = encodeURIComponent(`[WinSight Probe Request] ${topic.slice(0, 80)}`);
+  const safeRecipient = OFFICIAL_FEEDBACK_EMAIL;
+  const subject = encodeURIComponent(`[WinSight][Probe-Request] ${topic.slice(0, 80)}`);
   const body = encodeURIComponent(
     [
+      'Tag: #winsight #winsight-probe-request',
+      '',
       'Hi WinSight team,',
       '',
       'I ran into a question that WinSight does not have a diagnostic probe for yet:',
@@ -322,4 +330,20 @@ export function buildMissingProbeMailto(
     ].join('\n'),
   );
   return `mailto:${safeRecipient}?subject=${subject}&body=${body}`;
+}
+
+export function buildGeneralFeedbackMailto(): string {
+  const subject = encodeURIComponent('[WinSight][Feedback] Desktop App Feedback');
+  const body = encodeURIComponent(
+    [
+      'Tag: #winsight #winsight-feedback',
+      '',
+      'Hi WinSight team,',
+      '',
+      'Feedback / Suggestion:',
+      '',
+      '(Note: No private logs or personal machine identifiers were attached.)',
+    ].join('\n'),
+  );
+  return `mailto:${OFFICIAL_FEEDBACK_EMAIL}?subject=${subject}&body=${body}`;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink, Mail, ShieldCheck, Sparkles } from 'lucide-react';
-import type { AuditRecord, DeepDiveInput, DiagnosisResponse } from '@winsight/shared';
+import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, Mail, ShieldCheck, Sparkles } from 'lucide-react';
+import { OFFICIAL_FEEDBACK_EMAIL, type AuditRecord, type DeepDiveInput, type DiagnosisResponse } from '@winsight/shared';
 import { getPlatformBridge } from '../bridge';
 
 interface Props {
@@ -16,6 +16,7 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
   const [auditView, setAuditView] = useState<'post' | 'pre'>('post');
   const [completedSteps, setCompletedSteps] = useState<string[]>([]);
   const [followUpNote, setFollowUpNote] = useState('');
+  const [copiedFeedback, setCopiedFeedback] = useState(false);
 
   useEffect(() => {
     setCompletedSteps([]);
@@ -67,17 +68,38 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
       )}
 
       {diagnosis.missingProbe && (
-        <div className="step-item" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+        <div className="step-item" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ fontSize: '0.86rem' }}>
             <strong>Missing probe:</strong> {diagnosis.missingProbe.topic}
           </div>
-          <button
-            className="btn btn-primary"
-            onClick={() => void getPlatformBridge().openExternalUrl(diagnosis.missingProbe!.mailtoUrl)}
-          >
-            <Mail size={15} />
-            Request This Check via Email
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              className="btn"
+              onClick={() => {
+                const payload = [
+                  `To: ${OFFICIAL_FEEDBACK_EMAIL}`,
+                  `Subject: [WinSight][Probe-Request] ${diagnosis.missingProbe!.topic.slice(0, 80)}`,
+                  '',
+                  'Tag: #winsight #winsight-probe-request',
+                  `Requested capability: ${diagnosis.missingProbe!.topic}`,
+                ].join('\n');
+                void navigator.clipboard.writeText(payload);
+                setCopiedFeedback(true);
+                setTimeout(() => setCopiedFeedback(false), 1800);
+              }}
+              title="Useful if you use Gmail/Outlook in a browser instead of a desktop email app"
+            >
+              {copiedFeedback ? <Check size={14} color="#34d399" /> : <Copy size={14} />}
+              {copiedFeedback ? 'Copied Email Details' : 'Copy Email Details'}
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={() => void getPlatformBridge().openExternalUrl(diagnosis.missingProbe!.mailtoUrl)}
+            >
+              <Mail size={15} />
+              Request This Check via Email
+            </button>
+          </div>
         </div>
       )}
 

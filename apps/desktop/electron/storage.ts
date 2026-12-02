@@ -2,13 +2,14 @@ import { app, safeStorage } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import initSqlJs, { type Database } from 'sql.js';
-import type {
-  AppSettings,
-  AuditRecord,
-  DiagnosisResponse,
-  DismissAlertMode,
-  EarlyWarning,
-  FlightRecorderSnapshot,
+import {
+  OFFICIAL_FEEDBACK_EMAIL,
+  type AppSettings,
+  type AuditRecord,
+  type DiagnosisResponse,
+  type DismissAlertMode,
+  type EarlyWarning,
+  type FlightRecorderSnapshot,
 } from '@winsight/shared';
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -23,7 +24,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
   trayCollectorEnabled: false,
   startMinimizedOnBoot: false,
-  feedbackEmail: 'feedback@winsight.local',
+  feedbackEmail: OFFICIAL_FEEDBACK_EMAIL,
   auditRetentionDays: 14,
 };
 
@@ -153,7 +154,7 @@ export class WinSightStorage {
         },
         trayCollectorEnabled: Boolean(parsed.trayCollectorEnabled),
         startMinimizedOnBoot: Boolean(parsed.startMinimizedOnBoot),
-        feedbackEmail: parsed.feedbackEmail || DEFAULT_SETTINGS.feedbackEmail,
+        feedbackEmail: OFFICIAL_FEEDBACK_EMAIL,
         auditRetentionDays: parsed.auditRetentionDays || 14,
       };
     } catch {
@@ -175,11 +176,14 @@ export class WinSightStorage {
       },
       trayCollectorEnabled: settings.trayCollectorEnabled,
       startMinimizedOnBoot: settings.startMinimizedOnBoot,
-      feedbackEmail: settings.feedbackEmail,
+      feedbackEmail: OFFICIAL_FEEDBACK_EMAIL,
       auditRetentionDays: settings.auditRetentionDays,
     };
     await fs.writeFile(this.settingsPath, JSON.stringify(stored, null, 2), 'utf8');
-    return settings;
+    return {
+      ...settings,
+      feedbackEmail: OFFICIAL_FEEDBACK_EMAIL,
+    };
   }
 
   async saveDiagnosis(diagnosis: DiagnosisResponse, audit?: AuditRecord, retentionDays = 14): Promise<void> {

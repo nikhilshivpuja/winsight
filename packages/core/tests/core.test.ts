@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CollectorResponse } from '@winsight/shared';
 import {
   buildDiagnosticSearchQueries,
+  buildGeneralFeedbackMailto,
   buildMissingProbeMailto,
   classifyUrlTrust,
   filterCollectorNoise,
@@ -122,9 +123,15 @@ describe('triageQuestion', () => {
     expect(unknownDecision.playbook).toBe('missing_probe');
     expect(unknownDecision.missingCapability?.topic).toContain('fridge');
 
-    const mailto = buildMissingProbeMailto('support@example.com', 'BitLocker TPM', 'Windows 11');
-    expect(mailto).toContain('mailto:support@example.com');
+    const mailto = buildMissingProbeMailto('ignored@example.com', 'BitLocker TPM', 'Windows 11');
+    expect(mailto).toContain('mailto:workwithme@shivpuja.in');
+    expect(mailto).toContain(encodeURIComponent('[WinSight][Probe-Request]'));
+    expect(mailto).toContain(encodeURIComponent('#winsight-probe-request'));
     expect(mailto).toContain('No%20private%20logs');
+
+    const generalMailto = buildGeneralFeedbackMailto();
+    expect(generalMailto).toContain('mailto:workwithme@shivpuja.in');
+    expect(generalMailto).toContain(encodeURIComponent('[WinSight][Feedback]'));
   });
 });
 

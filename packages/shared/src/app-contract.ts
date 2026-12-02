@@ -1,5 +1,7 @@
 import type { FlightRecorderSnapshot, HardwareProfile, PlaybookId, ProbeId } from './probe-contract.js';
 
+export const OFFICIAL_FEEDBACK_EMAIL = 'workwithme@shivpuja.in';
+
 export type LlmProviderType = 'openrouter' | 'openai' | 'anthropic' | 'gemini' | 'local';
 
 export type SearchProviderType =

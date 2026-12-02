@@ -73,7 +73,7 @@ describe('runDiagnosticPipeline', () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(result.diagnosis.playbook).toBe('missing_probe');
-    expect(result.diagnosis.missingProbe?.mailtoUrl).toContain('mailto:feedback@example.com');
+    expect(result.diagnosis.missingProbe?.mailtoUrl).toContain('mailto:workwithme@shivpuja.in');
     expect(result.audit).toBeUndefined();
   });
 
