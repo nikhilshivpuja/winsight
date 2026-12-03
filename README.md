@@ -142,3 +142,9 @@ pnpm run package:win
 ## Feedback & Probe Requests
 
 Spotted a missing Windows sensor or have feedback? Click **Request This Check via Email** inside WinSight or write to `workwithme@shivpuja.in` with `[WinSight]` in the subject.
+
+---
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
