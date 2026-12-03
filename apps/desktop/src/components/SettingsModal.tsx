@@ -8,6 +8,7 @@ import {
   type SearchProviderType,
 } from '@winsight/shared';
 import { buildGeneralFeedbackMailto } from '@winsight/core';
+import creatorLogoUrl from '../../assets/creator-logo.png';
 import { getPlatformBridge } from '../bridge';
 
 interface Props {
@@ -326,6 +327,21 @@ export function SettingsModal({
               Save &amp; Continue
             </button>
           </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+          <img
+            src={creatorLogoUrl}
+            alt="Built by Nikhil Shivpuja"
+            title="Built by Nikhil Shivpuja"
+            style={{
+              width: 18,
+              height: 18,
+              borderRadius: '50%',
+              objectFit: 'cover',
+              opacity: 0.78,
+            }}
+          />
         </div>
       </div>
     </div>

@@ -157,3 +157,11 @@ Spotted a missing Windows sensor or have feedback? Click **Request This Check vi
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
+
+---
+
+<div align="center">
+  <img src="apps/desktop/assets/creator-logo.png" alt="Nikhil Shivpuja" width="44" />
+  <br />
+  <sub>Built by Nikhil Shivpuja</sub>
+</div>
