@@ -4,8 +4,15 @@
   <p><strong>An open-source Windows diagnostic detective that reads the system logs Windows hides, scrubs private data locally, and explains what happened in plain English.</strong></p>
 
   <p>
+    <a href="https://github.com/nikhilshivpuja/winsight/releases/latest/download/WinSight.Setup.0.1.0.exe">
+      <img src="https://img.shields.io/badge/Download-WinSight%20Setup%20v0.1.0%20(.exe)-2563eb?style=for-the-badge&logo=windows&logoColor=white" alt="Download WinSight Setup v0.1.0" />
+    </a>
+  </p>
+
+  <p>
     <a href="#why-winsight-is-different">Why WinSight</a> •
-    <a href="#quick-start-windows-users">Download &amp; Install</a> •
+    <a href="#quick-start-windows-users">Install Guide</a> •
+    <a href="https://github.com/nikhilshivpuja/winsight/releases/latest">Release Notes &amp; SHA-256</a> •
     <a href="#privacy--transparency">Privacy &amp; Audit</a> •
     <a href="#diagnostic-probes">13 Native Probes</a> •
     <a href="#quick-start-developers">Developers</a>
@@ -99,9 +106,9 @@ winsight/
 
 No coding, Node.js, or `.NET` runtime installation required — the Windows installer bundles everything inside.
 
-1. **Download the Installer:** Grab the latest `WinSight Setup <version>.exe` from the **[GitHub Releases](https://github.com/nikhilshivpuja/winsight/releases)** page.
-2. **Run Setup:** Double-click `WinSight Setup <version>.exe`.
-   - *Windows SmartScreen note:* Because WinSight is currently an unsigned open-source build, Windows Defender SmartScreen may show **"Windows protected your PC"** on first launch. Click **More info → Run anyway** (or verify the checksum / build from source below).
+1. **Download the Installer:** **[Direct Download `WinSight Setup 0.1.0.exe`](https://github.com/nikhilshivpuja/winsight/releases/latest/download/WinSight.Setup.0.1.0.exe)** (or view **[all releases &amp; SHA-256 checksums](https://github.com/nikhilshivpuja/winsight/releases/latest)**).
+2. **Run Setup:** Double-click `WinSight Setup 0.1.0.exe`.
+   - *Windows SmartScreen note:* Because WinSight is currently an unsigned open-source build, Windows Defender SmartScreen may show **"Windows protected your PC"** on first launch. Click **More info → Run anyway** (or verify the SHA-256 checksum on the release page / build from source below).
 3. **Complete 30-Second Setup:** Launch **WinSight** from your Desktop or Start Menu:
    - Pick an AI provider (**OpenRouter** recommended for 1-key setup, **OpenAI / Anthropic / Gemini**, or **Local LLM** with `Ollama` for 100% offline use).
    - API keys are encrypted locally using Windows DPAPI.
