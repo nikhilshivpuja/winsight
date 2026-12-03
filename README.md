@@ -4,7 +4,7 @@
   <p><strong>An open-source Windows diagnostic detective that reads the system logs Windows hides, scrubs private data locally, and explains what happened in plain English.</strong></p>
 
   <p>
-    <a href="#why-winsight">Why WinSight</a> •
+    <a href="#why-winsight-is-different">Why WinSight</a> •
     <a href="#quick-start-windows-users">Download &amp; Install</a> •
     <a href="#privacy--transparency">Privacy &amp; Audit</a> •
     <a href="#diagnostic-probes">13 Native Probes</a> •
@@ -14,16 +14,15 @@
 
 ---
 
-> **Want to see it in action?** Add screenshots in `docs/screenshots/` and link them here (`![Main View](docs/screenshots/main.png)`), or drag-and-drop PNGs directly into GitHub's editor.
-
----
-
 ## What is WinSight?
 
 When your Windows laptop randomly reboots overnight, drains battery in your bag, drops FPS with DirectX errors, or shows GPU glitches, Windows already recorded the clues — scattered across Event Viewer XML channels, `Reliability Monitor`, `LiveKernelReports`, `powercfg` reports, `Win32_PhysicalMemory`, and `MSFT_PhysicalDisk`.
 
 Nobody wants to dig through 500 cryptic `DCOM 10016` noise entries to find one real `nvlddmkm` or `Kernel-Power 41` root cause.
-<img width="2212" height="1438" alt="Screenshot 2026-12-03 105959" src="https://github.com/user-attachments/assets/a81e040d-5886-4d99-9427-c7956aad11bf" />
+
+<p align="center">
+  <img width="2212" height="1438" alt="WinSight main diagnostic view" src="https://github.com/user-attachments/assets/a81e040d-5886-4d99-9427-c7956aad11bf" />
+</p>
 
 **WinSight** is a read-only desktop app (`Electron` + `React` + TypeScript core + `.NET 8` native Windows collector) that:
 1. Understands your plain-English question (even with typos like `"grpahic card"`).
@@ -35,14 +34,20 @@ Nobody wants to dig through 500 cryptic `DCOM 10016` noise entries to find one r
 
 ## Why WinSight Is Different
 
-- **🔍 Evidence First, AI Second:** Never relies on generic "run `sfc /scannow`" guesses. WinSight inspects actual Event Viewer timestamps, sweeps `-15 minutes` before abrupt shutdowns (`Event 41` / `6008`), checks `BugcheckCode`, and inspects configuration flags before explaining anything.<img width="2196" height="1422" alt="Screenshot 2026-12-03 110037" src="https://github.com/user-attachments/assets/8076dfdd-e865-468e-9a6f-bcafc22c9913" />
+- **🔍 Evidence First, AI Second:** Never relies on generic "run `sfc /scannow`" guesses. WinSight inspects actual Event Viewer timestamps, sweeps `-15 minutes` before abrupt shutdowns (`Event 41` / `6008`), checks `BugcheckCode`, and inspects configuration flags before explaining anything.
 
-- **🛡️ Radical Privacy + Inspectable Pre/Post-Scrub Audit:** Before any cloud LLM or search call happens, [scrubber.ts](packages/core/src/scrubber.ts) strips usernames, `C:\Users\<name>` paths, hostnames, Windows SIDs, Wi-Fi SSIDs, MAC addresses, local IPs, emails, and serial numbers. Every diagnosis saves an inspectable **Pre-Scrub (Local Raw) vs. Post-Scrub (Sent)** diff right inside the card. API keys are encrypted locally with Windows DPAPI.<img width="1532" height="820" alt="Screenshot 2026-12-03 110138" src="https://github.com/user-attachments/assets/586f795a-4e40-4386-92bb-d12aa05a7dfa" />
+  <img width="2196" height="1422" alt="WinSight evidence-based diagnosis card" src="https://github.com/user-attachments/assets/8076dfdd-e865-468e-9a6f-bcafc22c9913" />
+
+- **🛡️ Radical Privacy + Inspectable Pre/Post-Scrub Audit:** Before any cloud LLM or search call happens, [scrubber.ts](packages/core/src/scrubber.ts) strips usernames, `C:\Users\<name>` paths, hostnames, Windows SIDs, Wi-Fi SSIDs, MAC addresses, local IPs, emails, and serial numbers. Every diagnosis saves an inspectable **Pre-Scrub (Local Raw) vs. Post-Scrub (Sent)** diff right inside the card. API keys are encrypted locally with Windows DPAPI.
+
+  <img width="1532" height="820" alt="WinSight Pre-Scrub and Post-Scrub audit inspector" src="https://github.com/user-attachments/assets/586f795a-4e40-4386-92bb-d12aa05a7dfa" />
 
 - **🔒 Read-Only by Design & Upfront Admin Consent:** WinSight never edits your Registry, installs background services, or downloads "PC Fixer" utilities. Most probes run unprivileged; Administrator-only checks (`Minidump` headers and `powercfg /sleepstudy`) pause for explicit user consent first.
 - **🧠 Never Suggests Settings You Already Enabled:** Reads live system state (`verifiedSystemState`) first so it won't tell you to turn on Small Memory Dumps, disable Fast Startup, or toggle HAGS/Game Mode when they're already configured that way — and filters spam "driver updater" websites from citations.
 - **⚡ Fast 1-Pass Default + Checkable "Dive Deeper (2-Pass AI Search)":** Get quick, cheap 1-pass answers by default. If logs look ambiguous, check off steps you've already tried, add a note on what's still broken, and click **Dive deeper with AI** — reusing your saved snapshot with a neutral, anti-confirmation-bias query planner without re-running collector probes.
-- **📡 Zero-AI Background Watchdog & Repeat History:** Opt into the lightweight Tray Flight Recorder (5,000-row rolling SQLite ring buffer, adaptive `60s AC / 180s battery` sampling) and local watchdog rules (`WHEA`, `SMART`, `nvlddmkm`/`Display 4101`/`dwm.exe` GPU faults, disk saturation, memory leaks, thermal throttling). Snooze for 24h while still counting deduplicated repeats and timestamps, ignore forever, or investigate with AI.<img width="2196" height="1422" alt="Screenshot 2026-12-03 110037" src="https://github.com/user-attachments/assets/775c69fe-a409-4f15-97fc-e6c601356ca1" />
+- **📡 Zero-AI Background Watchdog & Repeat History:** Opt into the lightweight Tray Flight Recorder (5,000-row rolling SQLite ring buffer, adaptive `60s AC / 180s battery` sampling) and local watchdog rules (`WHEA`, `SMART`, `nvlddmkm`/`Display 4101`/`dwm.exe` GPU faults, disk saturation, memory leaks, thermal throttling). Snooze for 24h while still counting deduplicated repeats and timestamps, ignore forever, or investigate with AI.
+
+  <img width="2196" height="1422" alt="WinSight Proactive Alerts and repeat history" src="https://github.com/user-attachments/assets/775c69fe-a409-4f15-97fc-e6c601356ca1" />
 
 - **🖥️ Native PC Specs (Zero Bloatware):** Click **PC Specs** in the top bar (zero AI tokens) to inspect motherboard, BIOS, CPU cores/threads, individual RAM DIMM slots & `MT/s` clock speed, GPUs & driver versions, Secure Boot, TPM, and storage drives via native WMI/Registry — plus one-click **Copy Specs**.
 
