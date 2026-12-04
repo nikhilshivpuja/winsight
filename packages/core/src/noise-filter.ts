@@ -65,18 +65,145 @@ function isBenignEvent(event: DiagnosticEvent, criticalTimestampsMs: number[]): 
   return true;
 }
 
+export interface CrashExecutableBucket {
+  executable: string;
+  count: number;
+  percentage: number;
+  latestTimestamp: string;
+}
+
+export interface CrashAnalysisSummary {
+  totalEvent1000Crashes: number;
+  totalEvent1002Hangs: number;
+  totalEvent1001WerReports: number;
+  buckets: CrashExecutableBucket[];
+  oneLineSummary?: string;
+}
+
+function basenameExe(raw: string): string {
+  const normalized = raw.trim().replace(/^["']|["']$/g, '');
+  const parts = normalized.split(/[\\/]/);
+  return parts[parts.length - 1] || normalized;
+}
+
+/**
+ * Extracts the faulting executable basename from Event 1000/1001/1002 messages or metadata.
+ */
+export function extractFaultingExecutable(event: DiagnosticEvent): string | undefined {
+  const meta = event.metadata;
+  if (meta) {
+    for (const key of ['AppName', 'appName', 'param0']) {
+      const val = meta[key];
+      if (typeof val === 'string' && /\.exe$/i.test(val.trim())) {
+        return basenameExe(val);
+      }
+    }
+  }
+
+  const explicit = event.message.match(/Faulting application name:\s*([^\s,;]+)/i);
+  if (explicit?.[1]) {
+    return basenameExe(explicit[1]);
+  }
+
+  const exeMatch = event.message.match(/\b([A-Za-z0-9_.\-]+\.exe)\b/i);
+  if (exeMatch?.[1]) {
+    return basenameExe(exeMatch[1]);
+  }
+
+  return undefined;
+}
+
+/**
+ * Separates Event 1000 (APPCRASH) from Event 1002 (AppHang) and non-fatal Event 1001 (WER),
+ * buckets Event 1000 crashes by executable, and generates a one-line plain-English summary.
+ */
+export function summarizeCrashBuckets(events: DiagnosticEvent[]): CrashAnalysisSummary {
+  const crash1000 = events.filter((e) => e.eventId === 1000);
+  const hang1002 = events.filter((e) => e.eventId === 1002);
+  const wer1001 = events.filter((e) => e.eventId === 1001);
+
+  const grouped = new Map<string, { displayName: string; count: number; latestTimestamp: string }>();
+  for (const ev of crash1000) {
+    const exe = extractFaultingExecutable(ev) ?? 'unknown.exe';
+    const key = exe.toLowerCase();
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.count += 1;
+      if (ev.timestamp > existing.latestTimestamp) {
+        existing.latestTimestamp = ev.timestamp;
+      }
+    } else {
+      grouped.set(key, {
+        displayName: exe,
+        count: 1,
+        latestTimestamp: ev.timestamp,
+      });
+    }
+  }
+
+  const total = crash1000.length;
+  const buckets: CrashExecutableBucket[] = Array.from(grouped.values())
+    .sort((a, b) => b.count - a.count || b.latestTimestamp.localeCompare(a.latestTimestamp))
+    .map((item) => ({
+      executable: item.displayName,
+      count: item.count,
+      percentage: total > 0 ? Math.round((item.count * 100) / total) : 0,
+      latestTimestamp: item.latestTimestamp,
+    }));
+
+  let oneLineSummary: string | undefined;
+  if (total > 0 && buckets.length > 0) {
+    const top = buckets[0];
+    const otherApps = buckets.length - 1;
+    if (otherApps === 0) {
+      oneLineSummary = `${top.executable} accounts for all ${total} Event 1000 crash(es).`;
+    } else if (top.count >= 2 && top.percentage >= 45) {
+      const allOthersSingle = buckets.slice(1).every((b) => b.count === 1);
+      if (allOthersSingle) {
+        oneLineSummary = `${top.executable} accounts for ${top.count} of ${total} Event 1000 crashes (${top.percentage}%), alongside ${otherApps} other app(s) crashing once each.`;
+      } else {
+        const runners = buckets
+          .slice(1, 3)
+          .map((b) => `${b.executable} (${b.count})`)
+          .join(', ');
+        const remaining = Math.max(0, otherApps - Math.min(2, otherApps));
+        const tail = remaining > 0 ? `, and ${remaining} other app(s)` : '';
+        oneLineSummary = `${top.executable} accounts for ${top.count} of ${total} Event 1000 crashes (${top.percentage}%), followed by ${runners}${tail}.`;
+      }
+    } else {
+      const topList = buckets
+        .slice(0, 3)
+        .map((b) => `${b.executable} (${b.count})`)
+        .join(', ');
+      oneLineSummary = `${total} Event 1000 crashes spread across ${buckets.length} executables (${topList}).`;
+    }
+  }
+
+  return {
+    totalEvent1000Crashes: total,
+    totalEvent1002Hangs: hang1002.length,
+    totalEvent1001WerReports: wer1001.length,
+    buckets,
+    oneLineSummary,
+  };
+}
+
 function deduplicateEvents(events: DiagnosticEvent[]): DiagnosticEvent[] {
   const grouped = new Map<string, { first: DiagnosticEvent; count: number }>();
 
   for (const ev of events) {
+    const isAppLifecycle = ev.eventId === 1000 || ev.eventId === 1001 || ev.eventId === 1002;
+    const exeKey = isAppLifecycle ? extractFaultingExecutable(ev)?.toLowerCase() : undefined;
     const normalizedMsg = ev.message.replace(/\s+/g, ' ').trim().slice(0, 140);
-    const key = `${ev.source}|${ev.eventId ?? 'none'}|${ev.level}|${normalizedMsg}`;
+    const key = exeKey
+      ? `${ev.source}|${ev.eventId}|exe:${exeKey}`
+      : `${ev.source}|${ev.eventId ?? 'none'}|${ev.level}|${normalizedMsg}`;
     const existing = grouped.get(key);
     if (existing) {
       existing.count += 1;
       // Keep most recent timestamp on representative entry
       if (ev.timestamp > existing.first.timestamp) {
-        existing.first = { ...existing.first, timestamp: ev.timestamp };
+        existing.first = { ...ev, message: ev.message };
       }
     } else {
       grouped.set(key, { first: ev, count: 1 });
@@ -127,11 +254,36 @@ export function filterCollectorNoise(response: CollectorResponse): {
       }
     }
 
+    const crashSummary = summarizeCrashBuckets(kept);
     const deduped = deduplicateEvents(kept);
     deduplicatedCount += kept.length - deduped.length;
 
+    const updatedSummary = { ...probe.summary };
+    if (
+      crashSummary.totalEvent1000Crashes > 0 ||
+      crashSummary.totalEvent1002Hangs > 0 ||
+      crashSummary.totalEvent1001WerReports > 0
+    ) {
+      if (updatedSummary.appCrash1000Count === undefined) {
+        updatedSummary.appCrash1000Count = crashSummary.totalEvent1000Crashes;
+      }
+      if (updatedSummary.appHang1002Count === undefined) {
+        updatedSummary.appHang1002Count = crashSummary.totalEvent1002Hangs;
+      }
+      if (updatedSummary.werReport1001Count === undefined) {
+        updatedSummary.werReport1001Count = crashSummary.totalEvent1001WerReports;
+      }
+      if (!Array.isArray(updatedSummary.crashBuckets) && crashSummary.buckets.length > 0) {
+        updatedSummary.crashBuckets = crashSummary.buckets.slice(0, 10);
+      }
+      if (!updatedSummary.crashConcentrationSummary && crashSummary.oneLineSummary) {
+        updatedSummary.crashConcentrationSummary = crashSummary.oneLineSummary;
+      }
+    }
+
     return {
       ...probe,
+      summary: updatedSummary,
       events: deduped.sort((a, b) => b.timestamp.localeCompare(a.timestamp)),
     };
   });

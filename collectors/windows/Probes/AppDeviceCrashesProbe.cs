@@ -15,14 +15,66 @@ internal sealed class AppDeviceCrashesProbe : IProbe
         var sw = Stopwatch.StartNew();
         var events = new List<DiagnosticEvent>();
         var warnings = new List<string>();
+        DateTime cutoffUtc = DateTime.UtcNow.AddHours(-Math.Max(1, context.WindowHours));
 
-        var (appEvents, appWarn) = ProbeHelpers.QueryEventLog(
+        // 1. Separate Application Event IDs cleanly so noisy Event 1001 WER entries never inflate or crowd out Event 1000 APPCRASH
+        var (crash1000Events, crashWarn) = ProbeHelpers.QueryEventLog(
             "Application",
-            "*[System[(EventID=1000 or EventID=1001 or EventID=1002)]]",
+            "*[System[EventID=1000]]",
+            context.WindowHours,
+            maxEvents: 80);
+        if (crashWarn != null) warnings.Add(crashWarn);
+
+        var (hang1002Events, hangWarn) = ProbeHelpers.QueryEventLog(
+            "Application",
+            "*[System[EventID=1002]]",
             context.WindowHours,
             maxEvents: 30);
-        if (appWarn != null) warnings.Add(appWarn);
-        events.AddRange(appEvents);
+        if (hangWarn != null) warnings.Add(hangWarn);
+
+        var (wer1001Events, werWarn) = ProbeHelpers.QueryEventLog(
+            "Application",
+            "*[System[EventID=1001]]",
+            context.WindowHours,
+            maxEvents: 30);
+        if (werWarn != null) warnings.Add(werWarn);
+
+        // Bucket Event 1000 crashes by faulting executable name
+        var bucketMap = new Dictionary<string, (int Count, string LatestTs)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ev in crash1000Events)
+        {
+            string exe = ProbeHelpers.ExtractFaultingExecutable(ev) ?? "unknown.exe";
+            if (bucketMap.TryGetValue(exe, out var existing))
+            {
+                string newest = string.CompareOrdinal(ev.Timestamp, existing.LatestTs) > 0
+                    ? ev.Timestamp
+                    : existing.LatestTs;
+                bucketMap[exe] = (existing.Count + 1, newest);
+            }
+            else
+            {
+                bucketMap[exe] = (1, ev.Timestamp);
+            }
+        }
+
+        var orderedBuckets = bucketMap
+            .OrderByDescending(kv => kv.Value.Count)
+            .ThenByDescending(kv => kv.Value.LatestTs)
+            .Select(kv => new CrashBucket(
+                kv.Key,
+                kv.Value.Count,
+                crash1000Events.Count > 0
+                    ? (int)Math.Round(kv.Value.Count * 100.0 / crash1000Events.Count)
+                    : 0,
+                kv.Value.LatestTs))
+            .ToList();
+
+        string? concentrationSummary = BuildCrashConcentrationSummary(crash1000Events.Count, orderedBuckets);
+
+        events.AddRange(crash1000Events);
+        events.AddRange(hang1002Events);
+        // Include only up to 5 non-fatal WER 1001 samples so they never flood receipts
+        events.AddRange(wer1001Events.Take(5));
 
         var (sysTdr, sysWarn) = ProbeHelpers.QueryEventLog(
             "System",
@@ -54,6 +106,19 @@ internal sealed class AppDeviceCrashesProbe : IProbe
             maxEvents: 15);
         events.AddRange(printEvents);
 
+        // User-readable local crash dumps (%LOCALAPPDATA%\CrashDumps) + explicit ACL inspection of WER\ReportArchive
+        string localCrashDumpsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CrashDumps");
+        int localCrashDumpCount = ProbeHelpers.CollectRecentDumpEvents(
+            events,
+            warnings,
+            cutoffUtc,
+            [(localCrashDumpsDir, "LocalAppData:CrashDumps")]);
+
+        var (werFoldersSeen, werReadable, werAccessDenied) =
+            ProbeHelpers.InspectWerReportArchive(cutoffUtc, events, warnings);
+
         sw.Stop();
         return Task.FromResult(new ProbeResult
         {
@@ -64,14 +129,61 @@ internal sealed class AppDeviceCrashesProbe : IProbe
             DurationMs = sw.ElapsedMilliseconds,
             Summary = new Dictionary<string, object?>
             {
-                ["appCrashCount"] = appEvents.Count,
+                ["appCrash1000Count"] = crash1000Events.Count,
+                ["appHang1002Count"] = hang1002Events.Count,
+                ["werReport1001Count"] = wer1001Events.Count,
+                ["crashBuckets"] = orderedBuckets.Take(10).ToList(),
+                ["crashConcentrationSummary"] = concentrationSummary,
                 ["systemDriverOrTdrCount"] = sysTdr.Count,
                 ["pnpDriverEventCount"] = pnpEvents.Count,
                 ["biometricsEventCount"] = bioEvents.Count,
-                ["printServiceEventCount"] = printEvents.Count
+                ["printServiceEventCount"] = printEvents.Count,
+                ["localCrashDumpCount"] = localCrashDumpCount,
+                ["werArchiveTotalFoldersSeen"] = werFoldersSeen,
+                ["werArchiveReadableReports"] = werReadable,
+                ["werArchiveAccessDeniedFolders"] = werAccessDenied
             },
             Events = events.OrderByDescending(e => e.Timestamp).ToList(),
             Warnings = warnings.Count > 0 ? warnings : null
         });
+    }
+
+    private sealed record CrashBucket(string executable, int count, int percentage, string latestTimestamp);
+
+    private static string? BuildCrashConcentrationSummary(int total, List<CrashBucket> buckets)
+    {
+        if (total == 0 || buckets.Count == 0) return null;
+
+        var top = buckets[0];
+        int topCount = top.count;
+        int pct = top.percentage;
+        string topExe = top.executable;
+        int otherApps = buckets.Count - 1;
+
+        if (otherApps == 0)
+        {
+            return $"{topExe} accounts for all {total} Event 1000 crash(es).";
+        }
+
+        if (topCount >= 2 && pct >= 45)
+        {
+            bool allOthersSingle = buckets.Skip(1).All(b => b.count == 1);
+            if (allOthersSingle)
+            {
+                return $"{topExe} accounts for {topCount} of {total} Event 1000 crashes ({pct}%), alongside {otherApps} other app(s) crashing once each.";
+            }
+
+            var runners = buckets
+                .Skip(1)
+                .Take(2)
+                .Select(b => $"{b.executable} ({b.count})")
+                .ToList();
+            int remaining = Math.Max(0, otherApps - runners.Count);
+            string extra = remaining > 0 ? $", and {remaining} other app(s)" : "";
+            return $"{topExe} accounts for {topCount} of {total} Event 1000 crashes ({pct}%), followed by {string.Join(", ", runners)}{extra}.";
+        }
+
+        var topList = string.Join(", ", buckets.Take(3).Select(b => $"{b.executable} ({b.count})"));
+        return $"{total} Event 1000 crashes spread across {buckets.Count} executables ({topList}).";
     }
 }

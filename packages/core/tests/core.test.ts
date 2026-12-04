@@ -5,12 +5,14 @@ import {
   buildGeneralFeedbackMailto,
   buildMissingProbeMailto,
   classifyUrlTrust,
+  extractVerifiedSystemState,
   filterCollectorNoise,
   filterTrustedCitations,
   needsAiQueryPlanning,
   parseStructuredDiagnosis,
   sanitizeSearchQuery,
   scrubCollectorResponse,
+  summarizeCrashBuckets,
   triageQuestion,
 } from '../src/index.js';
 
@@ -389,5 +391,90 @@ describe('gaming diagnostics triage and verified state filtering', () => {
     const parsed = parseStructuredDiagnosis(raw, [], {}, ['Clean install GPU driver']);
     expect(parsed.nextSteps).toHaveLength(1);
     expect(parsed.nextSteps[0].title).toBe('Check SSD firmware and thermal throttling');
+  });
+});
+
+describe('Event 1000/1001/1002 separation, exe bucketing, and ACL awareness', () => {
+  it('buckets 19x single-exe crashes plus 6 single crashes without inflating count with 51 Event 1001 WER entries', () => {
+    const editorCrashes = Array.from({ length: 19 }, (_, idx) => ({
+      id: `app:1000:${idx}`,
+      timestamp: `2026-12-03T10:${String(idx).padStart(2, '0')}:00.000Z`,
+      source: 'Application Error',
+      channel: 'Application',
+      eventId: 1000,
+      level: 'error' as const,
+      message: `Faulting application name: UnrealEditor.exe, version: 5.4.0.${idx}, time stamp: 0x65f00${idx}, faulting module name: nvwgf2umx.dll`,
+    }));
+
+    const otherExes = [
+      'explorer.exe',
+      'PushHost.exe',
+      'ChatApp.exe',
+      'Installer.exe',
+      'chrome.exe',
+      'SearchApp.exe',
+    ].map((exe, idx) => ({
+      id: `app:1000:other:${idx}`,
+      timestamp: `2026-12-03T09:0${idx}:00.000Z`,
+      source: 'Application Error',
+      channel: 'Application',
+      eventId: 1000,
+      level: 'error' as const,
+      message: `Faulting application name: ${exe}, version: 1.0.0.0, faulting module name: ntdll.dll`,
+    }));
+
+    const wer1001Noise = Array.from({ length: 51 }, (_, idx) => ({
+      id: `app:1001:${idx}`,
+      timestamp: `2026-12-03T08:${String(idx % 60).padStart(2, '0')}:00.000Z`,
+      source: 'Windows Error Reporting',
+      channel: 'Application',
+      eventId: 1001,
+      level: 'info' as const,
+      message: `Fault bucket 12345${idx}, type 4 Event Name: APPCRASH P1: UnrealEditor.exe`,
+    }));
+
+    const summary = summarizeCrashBuckets([...editorCrashes, ...otherExes, ...wer1001Noise]);
+    expect(summary.totalEvent1000Crashes).toBe(25);
+    expect(summary.totalEvent1001WerReports).toBe(51);
+    expect(summary.buckets[0]).toMatchObject({ executable: 'UnrealEditor.exe', count: 19, percentage: 76 });
+    expect(summary.oneLineSummary).toBe(
+      'UnrealEditor.exe accounts for 19 of 25 Event 1000 crashes (76%), alongside 6 other app(s) crashing once each.',
+    );
+
+    const probeInput: CollectorResponse = {
+      ...makeFixtureResponse(),
+      results: [
+        {
+          probeId: 'app_device_crashes',
+          status: 'ok',
+          requiresAdmin: false,
+          collectedAsAdmin: false,
+          durationMs: 40,
+          summary: {
+            werArchiveTotalFoldersSeen: 500,
+            werArchiveReadableReports: 5,
+            werArchiveAccessDeniedFolders: 495,
+          },
+          events: [...editorCrashes, ...otherExes, ...wer1001Noise],
+        },
+      ],
+    };
+
+    const { filtered } = filterCollectorNoise(probeInput);
+    const appProbe = filtered.results[0];
+    expect(appProbe.summary.appCrash1000Count).toBe(25);
+    expect(appProbe.summary.werReport1001Count).toBe(51);
+    expect(appProbe.summary.crashConcentrationSummary).toBe(
+      'UnrealEditor.exe accounts for 19 of 25 Event 1000 crashes (76%), alongside 6 other app(s) crashing once each.',
+    );
+    // 19 UnrealEditor crashes + 51 UnrealEditor WER entries collapse by (source|eventId|exe)
+    // so all 6 other executables remain cleanly visible in top receipts
+    const app1000Remaining = appProbe.events.filter((e) => e.eventId === 1000);
+    expect(app1000Remaining).toHaveLength(7);
+    expect(app1000Remaining.some((e) => e.message.includes('[repeated 19x in window]'))).toBe(true);
+
+    const verifiedState = extractVerifiedSystemState(filtered);
+    expect(verifiedState.appCrash1000Count).toBe(25);
+    expect(verifiedState.werArchiveAccessNote).toContain('495 of 500 WER ReportArchive folders');
   });
 });

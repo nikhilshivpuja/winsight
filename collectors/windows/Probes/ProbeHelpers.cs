@@ -826,4 +826,199 @@ internal static class ProbeHelpers
         }
         list.Add(item);
     }
+
+    public static string? ExtractFaultingExecutable(DiagnosticEvent ev)
+    {
+        if (ev.Metadata != null)
+        {
+            foreach (string key in new[] { "AppName", "param0" })
+            {
+                if (ev.Metadata.TryGetValue(key, out object? val) && val != null)
+                {
+                    string candidate = Path.GetFileName(val.ToString()?.Trim() ?? "");
+                    if (!string.IsNullOrWhiteSpace(candidate) &&
+                        candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(ev.Message))
+        {
+            var explicitMatch = System.Text.RegularExpressions.Regex.Match(
+                ev.Message,
+                @"Faulting application name:\s*([^\s,;]+)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (explicitMatch.Success)
+            {
+                string candidate = Path.GetFileName(explicitMatch.Groups[1].Value.Trim());
+                if (!string.IsNullOrWhiteSpace(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            var exeMatch = System.Text.RegularExpressions.Regex.Match(
+                ev.Message,
+                @"\b([A-Za-z0-9_.\-]+\.exe)\b",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (exeMatch.Success)
+            {
+                return Path.GetFileName(exeMatch.Groups[1].Value.Trim());
+            }
+        }
+
+        return null;
+    }
+
+    public static int CollectRecentDumpEvents(
+        List<DiagnosticEvent> events,
+        List<string> warnings,
+        DateTime cutoffUtc,
+        IEnumerable<(string DirectoryPath, string SourceLabel)> dirs)
+    {
+        int found = 0;
+        foreach (var (dirPath, sourceLabel) in dirs)
+        {
+            if (!Directory.Exists(dirPath)) continue;
+            try
+            {
+                var recentFiles = new DirectoryInfo(dirPath)
+                    .EnumerateFiles("*.dmp")
+                    .Where(f => f.LastWriteTimeUtc >= cutoffUtc)
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .Take(10)
+                    .ToList();
+
+                foreach (var file in recentFiles)
+                {
+                    found += 1;
+                    double sizeMb = Math.Round(file.Length / (1024.0 * 1024.0), 2);
+                    events.Add(new DiagnosticEvent
+                    {
+                        Id = $"dump:{sourceLabel}:{file.Name}",
+                        Timestamp = file.LastWriteTimeUtc.ToString("O"),
+                        Source = sourceLabel,
+                        Channel = sourceLabel,
+                        Level = "warning",
+                        Message = $"Crash/Watchdog dump recorded: {file.Name} ({sizeMb:0.##} MB) in {dirPath}."
+                    });
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                warnings.Add($"Access denied reading dump directory '{dirPath}'.");
+            }
+            catch (Exception ex)
+            {
+                warnings.Add($"Could not inspect '{dirPath}': {ex.Message}");
+            }
+        }
+        return found;
+    }
+
+    public static (int TotalFoldersSeen, int ReadableReports, int AccessDeniedFolders) InspectWerReportArchive(
+        DateTime cutoffUtc,
+        List<DiagnosticEvent> events,
+        List<string> warnings)
+    {
+        string archiveDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "Microsoft", "Windows", "WER", "ReportArchive");
+
+        if (!Directory.Exists(archiveDir))
+        {
+            return (0, 0, 0);
+        }
+
+        int totalFoldersSeen = 0;
+        int readableReports = 0;
+        int accessDeniedFolders = 0;
+        int emittedEvents = 0;
+
+        try
+        {
+            var dirs = new DirectoryInfo(archiveDir)
+                .EnumerateDirectories()
+                .OrderByDescending(d => d.LastWriteTimeUtc)
+                .Take(500);
+
+            foreach (var dir in dirs)
+            {
+                totalFoldersSeen += 1;
+                try
+                {
+                    string reportPath = Path.Combine(dir.FullName, "Report.wer");
+                    using var fs = new FileStream(reportPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var sr = new StreamReader(fs);
+                    readableReports += 1;
+
+                    if (dir.LastWriteTimeUtc >= cutoffUtc && emittedEvents < 8)
+                    {
+                        string? appName = null;
+                        string? eventType = null;
+                        string? line;
+                        int linesRead = 0;
+                        while (linesRead < 60 && (line = sr.ReadLine()) != null)
+                        {
+                            linesRead += 1;
+                            if (line.StartsWith("AppName=", StringComparison.OrdinalIgnoreCase))
+                            {
+                                appName = line["AppName=".Length..].Trim();
+                            }
+                            else if (line.StartsWith("EventType=", StringComparison.OrdinalIgnoreCase))
+                            {
+                                eventType = line["EventType=".Length..].Trim();
+                            }
+                        }
+
+                        emittedEvents += 1;
+                        events.Add(new DiagnosticEvent
+                        {
+                            Id = $"wer:archive:{dir.Name}",
+                            Timestamp = dir.LastWriteTimeUtc.ToString("O"),
+                            Source = "WER.ReportArchive",
+                            Channel = "WER/ReportArchive",
+                            Level = "info",
+                            Message = $"Readable WER report ({eventType ?? "Report"}): {appName ?? dir.Name}."
+                        });
+                    }
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    accessDeniedFolders += 1;
+                }
+                catch (System.Security.SecurityException)
+                {
+                    accessDeniedFolders += 1;
+                }
+                catch (FileNotFoundException)
+                {
+                    // Folder exists without a readable Report.wer file; never count folder names as reports
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    // Ignore transient cleanup
+                }
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            warnings.Add($"Access denied enumerating WER ReportArchive '{archiveDir}'.");
+        }
+        catch (Exception ex)
+        {
+            warnings.Add($"Could not inspect WER ReportArchive: {ex.Message}");
+        }
+
+        if (accessDeniedFolders > 0)
+        {
+            warnings.Add(
+                $"WER ReportArchive permission limit: {accessDeniedFolders} of {totalFoldersSeen} folders returned Access Denied without elevation; inspected {readableReports} readable Report.wer file(s) only (folder names are not counted as reports).");
+        }
+
+        return (totalFoldersSeen, readableReports, accessDeniedFolders);
+    }
 }

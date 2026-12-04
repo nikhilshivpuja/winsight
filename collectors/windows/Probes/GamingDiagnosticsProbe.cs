@@ -43,11 +43,19 @@ internal sealed class GamingDiagnosticsProbe : IProbe
         var antiCheatEvents = scmEvents.Where(e => AntiCheatServiceRegex.IsMatch(e.Message)).ToList();
         events.AddRange(antiCheatEvents);
 
-        // 3. Application crashes & hangs (Event 1000 / 1001 / 1002) matching DirectX / Vulkan / GPU / game / anti-cheat modules
-        const string appCrashFilter = "*[System[(EventID=1000 or EventID=1001 or EventID=1002)]]";
-        var (appCrashEvents, appWarn) = ProbeHelpers.QueryEventLog("Application", appCrashFilter, context.WindowHours, maxEvents: 45);
-        if (appWarn != null) warnings.Add(appWarn);
-        var gameAppCrashes = appCrashEvents.Where(e => GamingModuleOrCrashRegex.IsMatch(e.Message)).ToList();
+        // 3. Separate Event 1000/1002/1001 queries so noisy Event 1001 WER entries don't starve real DirectX/game crashes
+        var (crash1000, warn1000) = ProbeHelpers.QueryEventLog("Application", "*[System[EventID=1000]]", context.WindowHours, maxEvents: 50);
+        if (warn1000 != null) warnings.Add(warn1000);
+        var (hang1002, warn1002) = ProbeHelpers.QueryEventLog("Application", "*[System[EventID=1002]]", context.WindowHours, maxEvents: 25);
+        if (warn1002 != null) warnings.Add(warn1002);
+        var (wer1001, warn1001) = ProbeHelpers.QueryEventLog("Application", "*[System[EventID=1001]]", context.WindowHours, maxEvents: 20);
+        if (warn1001 != null) warnings.Add(warn1001);
+
+        var gameAppCrashes = crash1000
+            .Concat(hang1002)
+            .Concat(wer1001.Take(5))
+            .Where(e => GamingModuleOrCrashRegex.IsMatch(e.Message))
+            .ToList();
         events.AddRange(gameAppCrashes);
 
         // 4. Graphics / HAGS / Game Mode / GameDVR Registry Settings
@@ -56,24 +64,23 @@ internal sealed class GamingDiagnosticsProbe : IProbe
         bool? gameDvrEnabled = ReadGameDvrEnabled();
 
         // 5. Watchdog / GPU live kernel dumps + %LOCALAPPDATA%\CrashDumps metadata
-        int watchdogDumpCount = CollectRecentDumpEvents(
+        int watchdogDumpCount = ProbeHelpers.CollectRecentDumpEvents(
             events,
             warnings,
             cutoffUtc,
-            new[]
-            {
+            [
                 (@"C:\Windows\LiveKernelReports\WATCHDOG", "LiveKernelReports:WATCHDOG"),
                 (@"C:\Windows\LiveKernelReports\PoW32kWatchdog", "LiveKernelReports:PoW32kWatchdog"),
-            });
+            ]);
 
         string localCrashDumpsDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CrashDumps");
-        int localCrashDumpCount = CollectRecentDumpEvents(
+        int localCrashDumpCount = ProbeHelpers.CollectRecentDumpEvents(
             events,
             warnings,
             cutoffUtc,
-            new[] { (localCrashDumpsDir, "LocalAppData:CrashDumps") });
+            [(localCrashDumpsDir, "LocalAppData:CrashDumps")]);
 
         // 6. Steam crash/content logs tail (read-only) if Steam is installed
         int steamLogMatches = CollectSteamCrashLines(events, cutoffUtc);
@@ -160,52 +167,6 @@ internal sealed class GamingDiagnosticsProbe : IProbe
         {
             return null;
         }
-    }
-
-    private static int CollectRecentDumpEvents(
-        List<DiagnosticEvent> events,
-        List<string> warnings,
-        DateTime cutoffUtc,
-        IEnumerable<(string DirectoryPath, string SourceLabel)> dirs)
-    {
-        int found = 0;
-        foreach (var (dirPath, sourceLabel) in dirs)
-        {
-            if (!Directory.Exists(dirPath)) continue;
-            try
-            {
-                var recentFiles = new DirectoryInfo(dirPath)
-                    .EnumerateFiles("*.dmp")
-                    .Where(f => f.LastWriteTimeUtc >= cutoffUtc)
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .Take(10)
-                    .ToList();
-
-                foreach (var file in recentFiles)
-                {
-                    found += 1;
-                    double sizeMb = Math.Round(file.Length / (1024.0 * 1024.0), 2);
-                    events.Add(new DiagnosticEvent
-                    {
-                        Id = $"dump:{sourceLabel}:{file.Name}",
-                        Timestamp = file.LastWriteTimeUtc.ToString("O"),
-                        Source = sourceLabel,
-                        Channel = sourceLabel,
-                        Level = "warning",
-                        Message = $"Crash/Watchdog dump recorded: {file.Name} ({sizeMb:0.##} MB) in {dirPath}."
-                    });
-                }
-            }
-            catch (UnauthorizedAccessException)
-            {
-                warnings.Add($"Access denied reading dump directory '{dirPath}'.");
-            }
-            catch (Exception ex)
-            {
-                warnings.Add($"Could not inspect '{dirPath}': {ex.Message}");
-            }
-        }
-        return found;
     }
 
     private static int CollectSteamCrashLines(List<DiagnosticEvent> events, DateTime cutoffUtc)

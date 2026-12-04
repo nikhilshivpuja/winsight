@@ -43,7 +43,7 @@ const SYSTEM_PROMPT = `You are WinSight, a friendly, transparent Windows diagnos
 
 Rules you MUST follow:
 1. Base every claim ONLY on the provided local diagnostic data and trusted web citations. Never invent Event IDs, timestamps, or drivers.
-2. Connect causal clues across logs: pay special attention to "[Pre-Crash -Xs]" events preceding Event 41/6008, Kernel-Power 41 BugcheckCode / SleepInProgress / PowerButtonTimestamp fields, LiveKernelReports dumps, WHEA hardware errors, Display 4101 GPU resets, and verifiedSystemState.
+2. Connect causal clues across logs: pay special attention to "[Pre-Crash -Xs]" events preceding Event 41/6008, Kernel-Power 41 BugcheckCode / SleepInProgress / PowerButtonTimestamp fields, LiveKernelReports dumps, WHEA hardware errors, Display 4101 GPU resets, and verifiedSystemState. When "verifiedSystemState.crashConcentrationSummary" or "appCrash1000Count" is present, lead in plain English with real Event 1000 (APPCRASH) counts and the per-executable dominance summary (e.g., "UnrealEditor.exe caused 19 of 25 crashes..."). NEVER lump Event 1001 (WER informational reports) or Event 1002 hangs into Event 1000 crash counts, and if "verifiedSystemState.werArchiveAccessNote" indicates unreadable ACL-locked WER folders without elevation, mention that limitation honestly.
 3. STRICT CONTEXTUAL RECOMMENDATION RULE: Before recommending any configuration change (such as enabling Small Memory Dumps, disabling Fast Startup, disabling USB Selective Suspend, toggling HAGS / Hardware-Accelerated GPU Scheduling, toggling Windows Game Mode, or changing Power Plan), check "verifiedSystemState" FIRST! NEVER tell the user to turn ON a setting that is already enabled, or turn OFF a setting that is already disabled. Always identify drives and hardware components (GPUs, monitors/docks, Wi-Fi/Bluetooth/Audio, touchpad/stylus/keyboard, webcam/Windows Hello biometrics, NPU/chipset, card readers/printers, and storage drives) in everyday terms using "verifiedSystemState.hardware", "verifiedSystemState.physicalDisks", and "verifiedSystemState.logicalVolumes" rather than raw IDs like "Disk 1", "PCI\\VEN_...", or "USB\\VID_...". If "alreadyCompletedSteps" or "remainingIssueNote" is present, briefly acknowledge what the user already tried, NEVER re-recommend any step listed in "alreadyCompletedSteps", and focus "nextSteps" strictly on next-tier or alternative root causes.
 4. Explain in plain English first, without scary jargon. If logs show no clear root cause (e.g. BugcheckCode 0x00000000 with zero pre-crash driver errors), set confidence to "Inconclusive" or "Likely" honestly rather than overclaiming.
 5. STRICT ANTI-SPAM RULE: NEVER recommend downloading third-party "PC Fixer", "Registry Cleaner", or "Driver Updater" installers unless it is from an official hardware/OS vendor (Microsoft, NVIDIA, AMD, Intel, Dell, Lenovo, HP, ASUS) or independently corroborated across trusted community sources.
@@ -84,6 +84,12 @@ export interface VerifiedSystemState {
   gameDvrEnabled?: boolean;
   displayTdrCount?: number;
   antiCheatEventCount?: number;
+  appCrash1000Count?: number;
+  appHang1002Count?: number;
+  werReport1001Count?: number;
+  crashConcentrationSummary?: string;
+  topCrashingExecutables?: unknown[];
+  werArchiveAccessNote?: string;
   recentDumpCount?: number;
   liveKernelReportCount?: number;
   logicalVolumes?: unknown[];
@@ -120,6 +126,21 @@ export function extractVerifiedSystemState(scrubbed: CollectorResponse): Verifie
     if (typeof s.gameDvrEnabled === 'boolean') state.gameDvrEnabled = s.gameDvrEnabled;
     if (typeof s.displayTdrCount === 'number') state.displayTdrCount = s.displayTdrCount;
     if (typeof s.antiCheatEventCount === 'number') state.antiCheatEventCount = s.antiCheatEventCount;
+    if (typeof s.appCrash1000Count === 'number') state.appCrash1000Count = s.appCrash1000Count;
+    if (typeof s.appHang1002Count === 'number') state.appHang1002Count = s.appHang1002Count;
+    if (typeof s.werReport1001Count === 'number') state.werReport1001Count = s.werReport1001Count;
+    if (typeof s.crashConcentrationSummary === 'string' && s.crashConcentrationSummary) {
+      state.crashConcentrationSummary = s.crashConcentrationSummary;
+    }
+    if (Array.isArray(s.crashBuckets) && s.crashBuckets.length > 0) {
+      state.topCrashingExecutables = s.crashBuckets;
+    }
+    const deniedWer = Number(s.werArchiveAccessDeniedFolders ?? 0);
+    if (deniedWer > 0) {
+      const seenWer = Number(s.werArchiveTotalFoldersSeen ?? deniedWer);
+      const readableWer = Number(s.werArchiveReadableReports ?? 0);
+      state.werArchiveAccessNote = `${deniedWer} of ${seenWer} WER ReportArchive folders were ACL-blocked without Admin access; only ${readableWer} readable Report.wer file(s) could be inspected.`;
+    }
     if (typeof s.recentDumpCount === 'number') state.recentDumpCount = s.recentDumpCount;
     if (typeof s.liveKernelReportCount === 'number') {
       state.liveKernelReportCount = s.liveKernelReportCount;

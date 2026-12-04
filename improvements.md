@@ -115,3 +115,11 @@ Upgraded the predictive alert lifecycle across `@winsight/shared`, `@winsight/co
 - **Native Specs Collector (`HardwareInventoryProbe.cs` & `ProbeHelpers.CollectHardwareProfile`):** Reads `Win32_BaseBoard` (motherboard manufacturer/model), `Win32_PhysicalMemory` & `Win32_PhysicalMemoryArray` (per-DIMM capacity, `MT/s` clock speed, slots), CPU cores/threads/max clock, `Win32_VideoController` display resolution/refresh rate/VRAM, OS build, Secure Boot (`UEFISecureBootEnabled`), TPM state, and `MSFT_PhysicalDisk` drives cleanly without third-party utilities.
 - **Triage & UI (`hardware_info` & `HardwareSpecsModal.tsx`):** Routes spec/RAM/motherboard/BIOS/TPM/Secure Boot questions to `hardware_inventory` and adds a zero-AI-cost **PC Specs** modal in the topbar with one-click **Copy Specs**.
 - **NSIS Installer Pipeline (`package:win`):** Resolves `sql-wasm.wasm` cleanly inside packaged Electron ASAR bundles, publishes `WinSight.Collector` self-contained single-file for `win-x64`, and packages a wizard-style NSIS `.exe` installer via `electron-builder`.
+
+---
+
+## 11. Event 1000 vs. 1001/1002 Separation, Exe Crash Bucketing & WER ACL Reporting (Implemented)
+
+- **Separate Event ID Queries (`AppDeviceCrashesProbe.cs` & `GamingDiagnosticsProbe.cs`):** Separates `Event 1000` (`APPCRASH`) from `Event 1002` (`AppHang`) and `Event 1001` (`WER` informational) so 1001 entries never inflate crash counts or crowd out real crashes.
+- **Faulting Executable Bucketing & Dedup (`noise-filter.ts` & `AppDeviceCrashesProbe.cs`):** Groups `Event 1000` by faulting executable basename (even across varying timestamps/PIDs/offsets), collapses repeats into `[repeated Nx in window]` so long-tail apps stay visible in top receipts, and generates a one-line concentration summary (e.g., `"UnrealEditor.exe accounts for 19 of 25 Event 1000 crashes (76%), alongside 6 other app(s) crashing once each."`).
+- **Explicit WER `ReportArchive` ACL & CrashDumps Checks (`ProbeHelpers.cs`):** Reads unprivileged `.dmp` metadata in `%LOCALAPPDATA%\CrashDumps` and counts only readable `Report.wer` files inside `%ProgramData%\Microsoft\Windows\WER\ReportArchive`, emitting explicit Access Denied counts/warnings (`werArchiveAccessDeniedFolders` of `werArchiveTotalFoldersSeen`) instead of treating folder names as reports.
