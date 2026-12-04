@@ -39,34 +39,51 @@ internal sealed class AppDeviceCrashesProbe : IProbe
             maxEvents: 30);
         if (werWarn != null) warnings.Add(werWarn);
 
-        // Bucket Event 1000 crashes by faulting executable name
-        var bucketMap = new Dictionary<string, (int Count, string LatestTs)>(StringComparer.OrdinalIgnoreCase);
+        // Bucket Event 1000 crashes by faulting executable name and track faulting modules per exe
+        var bucketMap = new Dictionary<string, CrashBucketAccumulator>(StringComparer.OrdinalIgnoreCase);
         foreach (var ev in crash1000Events)
         {
             string exe = ProbeHelpers.ExtractFaultingExecutable(ev) ?? "unknown.exe";
-            if (bucketMap.TryGetValue(exe, out var existing))
+            string? mod = ProbeHelpers.ExtractFaultingModule(ev);
+            if (!bucketMap.TryGetValue(exe, out var acc))
             {
-                string newest = string.CompareOrdinal(ev.Timestamp, existing.LatestTs) > 0
-                    ? ev.Timestamp
-                    : existing.LatestTs;
-                bucketMap[exe] = (existing.Count + 1, newest);
+                acc = new CrashBucketAccumulator(exe, ev.Timestamp);
+                bucketMap[exe] = acc;
             }
-            else
+            acc.Count += 1;
+            if (string.CompareOrdinal(ev.Timestamp, acc.LatestTimestamp) > 0)
             {
-                bucketMap[exe] = (1, ev.Timestamp);
+                acc.LatestTimestamp = ev.Timestamp;
+            }
+            if (!string.IsNullOrWhiteSpace(mod))
+            {
+                acc.ModuleCounts[mod] = acc.ModuleCounts.GetValueOrDefault(mod, 0) + 1;
             }
         }
 
-        var orderedBuckets = bucketMap
-            .OrderByDescending(kv => kv.Value.Count)
-            .ThenByDescending(kv => kv.Value.LatestTs)
-            .Select(kv => new CrashBucket(
-                kv.Key,
-                kv.Value.Count,
-                crash1000Events.Count > 0
-                    ? (int)Math.Round(kv.Value.Count * 100.0 / crash1000Events.Count)
-                    : 0,
-                kv.Value.LatestTs))
+        var orderedBuckets = bucketMap.Values
+            .OrderByDescending(b => b.Count)
+            .ThenByDescending(b => b.LatestTimestamp)
+            .Select(b =>
+            {
+                List<string>? topModules = b.ModuleCounts.Count > 0
+                    ? b.ModuleCounts
+                        .OrderByDescending(m => m.Value)
+                        .ThenBy(m => m.Key, StringComparer.OrdinalIgnoreCase)
+                        .Take(5)
+                        .Select(m => $"{m.Key} ({m.Value})")
+                        .ToList()
+                    : null;
+
+                return new CrashBucket(
+                    b.Executable,
+                    b.Count,
+                    crash1000Events.Count > 0
+                        ? (int)Math.Round(b.Count * 100.0 / crash1000Events.Count)
+                        : 0,
+                    b.LatestTimestamp,
+                    topModules);
+            })
             .ToList();
 
         string? concentrationSummary = BuildCrashConcentrationSummary(crash1000Events.Count, orderedBuckets);
@@ -148,7 +165,20 @@ internal sealed class AppDeviceCrashesProbe : IProbe
         });
     }
 
-    private sealed record CrashBucket(string executable, int count, int percentage, string latestTimestamp);
+    private sealed class CrashBucketAccumulator(string executable, string latestTimestamp)
+    {
+        public string Executable { get; } = executable;
+        public int Count { get; set; }
+        public string LatestTimestamp { get; set; } = latestTimestamp;
+        public Dictionary<string, int> ModuleCounts { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed record CrashBucket(
+        string executable,
+        int count,
+        int percentage,
+        string latestTimestamp,
+        IReadOnlyList<string>? modules = null);
 
     private static string? BuildCrashConcentrationSummary(int total, List<CrashBucket> buckets)
     {

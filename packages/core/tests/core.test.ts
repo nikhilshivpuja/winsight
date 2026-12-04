@@ -396,15 +396,18 @@ describe('gaming diagnostics triage and verified state filtering', () => {
 
 describe('Event 1000/1001/1002 separation, exe bucketing, and ACL awareness', () => {
   it('buckets 19x single-exe crashes plus 6 single crashes without inflating count with 51 Event 1001 WER entries', () => {
-    const editorCrashes = Array.from({ length: 19 }, (_, idx) => ({
-      id: `app:1000:${idx}`,
-      timestamp: `2026-12-03T10:${String(idx).padStart(2, '0')}:00.000Z`,
-      source: 'Application Error',
-      channel: 'Application',
-      eventId: 1000,
-      level: 'error' as const,
-      message: `Faulting application name: UnrealEditor.exe, version: 5.4.0.${idx}, time stamp: 0x65f00${idx}, faulting module name: nvwgf2umx.dll`,
-    }));
+    const editorCrashes = Array.from({ length: 19 }, (_, idx) => {
+      const mod = idx < 14 ? 'nvwgf2umx.dll' : 'd3d12.dll';
+      return {
+        id: `app:1000:${idx}`,
+        timestamp: `2026-12-03T10:${String(idx).padStart(2, '0')}:00.000Z`,
+        source: 'Application Error',
+        channel: 'Application',
+        eventId: 1000,
+        level: 'error' as const,
+        message: `Faulting application name: UnrealEditor.exe, version: 5.4.0.${idx}, time stamp: 0x65f00${idx}, faulting module name: ${mod}`,
+      };
+    });
 
     const otherExes = [
       'explorer.exe',
@@ -436,7 +439,12 @@ describe('Event 1000/1001/1002 separation, exe bucketing, and ACL awareness', ()
     const summary = summarizeCrashBuckets([...editorCrashes, ...otherExes, ...wer1001Noise]);
     expect(summary.totalEvent1000Crashes).toBe(25);
     expect(summary.totalEvent1001WerReports).toBe(51);
-    expect(summary.buckets[0]).toMatchObject({ executable: 'UnrealEditor.exe', count: 19, percentage: 76 });
+    expect(summary.buckets[0]).toMatchObject({
+      executable: 'UnrealEditor.exe',
+      count: 19,
+      percentage: 76,
+      modules: ['nvwgf2umx.dll (14)', 'd3d12.dll (5)'],
+    });
     expect(summary.oneLineSummary).toBe(
       'UnrealEditor.exe accounts for 19 of 25 Event 1000 crashes (76%), alongside 6 other app(s) crashing once each.',
     );
@@ -471,7 +479,10 @@ describe('Event 1000/1001/1002 separation, exe bucketing, and ACL awareness', ()
     // so all 6 other executables remain cleanly visible in top receipts
     const app1000Remaining = appProbe.events.filter((e) => e.eventId === 1000);
     expect(app1000Remaining).toHaveLength(7);
-    expect(app1000Remaining.some((e) => e.message.includes('[repeated 19x in window]'))).toBe(true);
+    const editorReceipt = app1000Remaining.find((e) => e.message.includes('[repeated 19x in window]'));
+    expect(editorReceipt).toBeDefined();
+    expect(editorReceipt?.message).toContain('nvwgf2umx.dll (14)');
+    expect(editorReceipt?.message).toContain('d3d12.dll (5)');
 
     const verifiedState = extractVerifiedSystemState(filtered);
     expect(verifiedState.appCrash1000Count).toBe(25);

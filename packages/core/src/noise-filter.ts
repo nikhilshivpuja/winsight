@@ -70,6 +70,7 @@ export interface CrashExecutableBucket {
   count: number;
   percentage: number;
   latestTimestamp: string;
+  modules?: string[];
 }
 
 export interface CrashAnalysisSummary {
@@ -114,6 +115,59 @@ export function extractFaultingExecutable(event: DiagnosticEvent): string | unde
 }
 
 /**
+ * Extracts the faulting module basename (e.g. nvwgf2umx.dll, ntdll.dll) from Event 1000 messages or metadata.
+ */
+export function extractFaultingModule(event: DiagnosticEvent): string | undefined {
+  const meta = event.metadata;
+  if (meta) {
+    for (const key of ['ModuleName', 'moduleName', 'param3']) {
+      const val = meta[key];
+      if (typeof val === 'string') {
+        const cleaned = basenameExe(val);
+        if (cleaned && cleaned !== '-') {
+          return cleaned;
+        }
+      }
+    }
+  }
+
+  const explicit = event.message.match(/Faulting module name:\s*([^\s,;]+)/i);
+  if (explicit?.[1]) {
+    const cleaned = basenameExe(explicit[1]);
+    if (cleaned && cleaned !== '-') {
+      return cleaned;
+    }
+  }
+
+  return undefined;
+}
+
+function formatModuleBreakdown(
+  moduleMap: Map<string, { displayName: string; count: number }>,
+  limit = 5,
+): string[] | undefined {
+  if (moduleMap.size === 0) return undefined;
+  return Array.from(moduleMap.values())
+    .sort((a, b) => b.count - a.count || a.displayName.localeCompare(b.displayName))
+    .slice(0, limit)
+    .map((m) => `${m.displayName} (${m.count})`);
+}
+
+function recordModule(
+  moduleMap: Map<string, { displayName: string; count: number }>,
+  moduleName: string | undefined,
+): void {
+  if (!moduleName) return;
+  const key = moduleName.toLowerCase();
+  const existing = moduleMap.get(key);
+  if (existing) {
+    existing.count += 1;
+  } else {
+    moduleMap.set(key, { displayName: moduleName, count: 1 });
+  }
+}
+
+/**
  * Separates Event 1000 (APPCRASH) from Event 1002 (AppHang) and non-fatal Event 1001 (WER),
  * buckets Event 1000 crashes by executable, and generates a one-line plain-English summary.
  */
@@ -122,9 +176,18 @@ export function summarizeCrashBuckets(events: DiagnosticEvent[]): CrashAnalysisS
   const hang1002 = events.filter((e) => e.eventId === 1002);
   const wer1001 = events.filter((e) => e.eventId === 1001);
 
-  const grouped = new Map<string, { displayName: string; count: number; latestTimestamp: string }>();
+  const grouped = new Map<
+    string,
+    {
+      displayName: string;
+      count: number;
+      latestTimestamp: string;
+      modules: Map<string, { displayName: string; count: number }>;
+    }
+  >();
   for (const ev of crash1000) {
     const exe = extractFaultingExecutable(ev) ?? 'unknown.exe';
+    const mod = extractFaultingModule(ev);
     const key = exe.toLowerCase();
     const existing = grouped.get(key);
     if (existing) {
@@ -132,11 +195,15 @@ export function summarizeCrashBuckets(events: DiagnosticEvent[]): CrashAnalysisS
       if (ev.timestamp > existing.latestTimestamp) {
         existing.latestTimestamp = ev.timestamp;
       }
+      recordModule(existing.modules, mod);
     } else {
+      const modules = new Map<string, { displayName: string; count: number }>();
+      recordModule(modules, mod);
       grouped.set(key, {
         displayName: exe,
         count: 1,
         latestTimestamp: ev.timestamp,
+        modules,
       });
     }
   }
@@ -144,12 +211,16 @@ export function summarizeCrashBuckets(events: DiagnosticEvent[]): CrashAnalysisS
   const total = crash1000.length;
   const buckets: CrashExecutableBucket[] = Array.from(grouped.values())
     .sort((a, b) => b.count - a.count || b.latestTimestamp.localeCompare(a.latestTimestamp))
-    .map((item) => ({
-      executable: item.displayName,
-      count: item.count,
-      percentage: total > 0 ? Math.round((item.count * 100) / total) : 0,
-      latestTimestamp: item.latestTimestamp,
-    }));
+    .map((item) => {
+      const modules = formatModuleBreakdown(item.modules);
+      return {
+        executable: item.displayName,
+        count: item.count,
+        percentage: total > 0 ? Math.round((item.count * 100) / total) : 0,
+        latestTimestamp: item.latestTimestamp,
+        ...(modules ? { modules } : {}),
+      };
+    });
 
   let oneLineSummary: string | undefined;
   if (total > 0 && buckets.length > 0) {
@@ -189,11 +260,19 @@ export function summarizeCrashBuckets(events: DiagnosticEvent[]): CrashAnalysisS
 }
 
 function deduplicateEvents(events: DiagnosticEvent[]): DiagnosticEvent[] {
-  const grouped = new Map<string, { first: DiagnosticEvent; count: number }>();
+  const grouped = new Map<
+    string,
+    {
+      first: DiagnosticEvent;
+      count: number;
+      modules: Map<string, { displayName: string; count: number }>;
+    }
+  >();
 
   for (const ev of events) {
     const isAppLifecycle = ev.eventId === 1000 || ev.eventId === 1001 || ev.eventId === 1002;
     const exeKey = isAppLifecycle ? extractFaultingExecutable(ev)?.toLowerCase() : undefined;
+    const mod = ev.eventId === 1000 ? extractFaultingModule(ev) : undefined;
     const normalizedMsg = ev.message.replace(/\s+/g, ' ').trim().slice(0, 140);
     const key = exeKey
       ? `${ev.source}|${ev.eventId}|exe:${exeKey}`
@@ -201,23 +280,27 @@ function deduplicateEvents(events: DiagnosticEvent[]): DiagnosticEvent[] {
     const existing = grouped.get(key);
     if (existing) {
       existing.count += 1;
+      recordModule(existing.modules, mod);
       // Keep most recent timestamp on representative entry
       if (ev.timestamp > existing.first.timestamp) {
         existing.first = { ...ev, message: ev.message };
       }
     } else {
-      grouped.set(key, { first: ev, count: 1 });
+      const modules = new Map<string, { displayName: string; count: number }>();
+      recordModule(modules, mod);
+      grouped.set(key, { first: ev, count: 1, modules });
     }
   }
 
-  return Array.from(grouped.values()).map(({ first, count }) =>
-    count > 1
-      ? {
-          ...first,
-          message: `${first.message} [repeated ${count}x in window]`,
-        }
-      : first,
-  );
+  return Array.from(grouped.values()).map(({ first, count, modules }) => {
+    if (count <= 1) return first;
+    const moduleList = modules.size > 1 ? formatModuleBreakdown(modules) : undefined;
+    const moduleSuffix = moduleList ? ` (faulting modules: ${moduleList.join(', ')})` : '';
+    return {
+      ...first,
+      message: `${first.message} [repeated ${count}x in window]${moduleSuffix}`,
+    };
+  });
 }
 
 export interface NoiseFilterStats {

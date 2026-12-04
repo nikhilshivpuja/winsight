@@ -873,6 +873,42 @@ internal static class ProbeHelpers
         return null;
     }
 
+    public static string? ExtractFaultingModule(DiagnosticEvent ev)
+    {
+        if (ev.Metadata != null)
+        {
+            foreach (string key in new[] { "ModuleName", "param3" })
+            {
+                if (ev.Metadata.TryGetValue(key, out object? val) && val != null)
+                {
+                    string candidate = Path.GetFileName(val.ToString()?.Trim() ?? "");
+                    if (!string.IsNullOrWhiteSpace(candidate) && candidate != "-")
+                    {
+                        return candidate;
+                    }
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(ev.Message))
+        {
+            var explicitMatch = System.Text.RegularExpressions.Regex.Match(
+                ev.Message,
+                @"Faulting module name:\s*([^\s,;]+)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (explicitMatch.Success)
+            {
+                string candidate = Path.GetFileName(explicitMatch.Groups[1].Value.Trim());
+                if (!string.IsNullOrWhiteSpace(candidate) && candidate != "-")
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
     public static int CollectRecentDumpEvents(
         List<DiagnosticEvent> events,
         List<string> warnings,
@@ -940,10 +976,13 @@ internal static class ProbeHelpers
 
         try
         {
+            // Filter by LastWriteTimeUtc before opening Report.wer so stale folders
+            // never trigger unnecessary UnauthorizedAccessExceptions on ACL-locked folders.
             var dirs = new DirectoryInfo(archiveDir)
                 .EnumerateDirectories()
+                .Where(d => d.LastWriteTimeUtc >= cutoffUtc)
                 .OrderByDescending(d => d.LastWriteTimeUtc)
-                .Take(500);
+                .Take(120);
 
             foreach (var dir in dirs)
             {
@@ -955,7 +994,7 @@ internal static class ProbeHelpers
                     using var sr = new StreamReader(fs);
                     readableReports += 1;
 
-                    if (dir.LastWriteTimeUtc >= cutoffUtc && emittedEvents < 8)
+                    if (emittedEvents < 8)
                     {
                         string? appName = null;
                         string? eventType = null;
@@ -1016,7 +1055,7 @@ internal static class ProbeHelpers
         if (accessDeniedFolders > 0)
         {
             warnings.Add(
-                $"WER ReportArchive permission limit: {accessDeniedFolders} of {totalFoldersSeen} folders returned Access Denied without elevation; inspected {readableReports} readable Report.wer file(s) only (folder names are not counted as reports).");
+                $"WER ReportArchive permission limit: {accessDeniedFolders} of {totalFoldersSeen} in-window folders returned Access Denied without elevation; inspected {readableReports} readable Report.wer file(s) only (folder names are not counted as reports).");
         }
 
         return (totalFoldersSeen, readableReports, accessDeniedFolders);
