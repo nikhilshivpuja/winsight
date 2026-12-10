@@ -1,4 +1,5 @@
 import type { FlightRecorderSnapshot, HardwareProfile, PlaybookId, ProbeId } from './probe-contract.js';
+import type { WindowsToolId, WindowsToolRunResult } from './windows-tools.js';
 
 export const OFFICIAL_FEEDBACK_EMAIL = 'workwithme@shivpuja.in';
 
@@ -103,6 +104,7 @@ export interface NextStepRecommendation {
   riskNote: string;
   sourceUrl?: string;
   sourceLabel?: string;
+  recommendedToolId?: WindowsToolId;
 }
 
 export interface LocalReceipt {
@@ -194,4 +196,5 @@ export interface PlatformBridge {
   getAppLogs(): Promise<AppLogsSnapshot>;
   openAppLogsFolder(): Promise<void>;
   getHardwareSpecs(): Promise<HardwareProfile>;
+  runWindowsTool(toolId: WindowsToolId): Promise<WindowsToolRunResult>;
 }

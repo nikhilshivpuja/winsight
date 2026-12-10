@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Cpu, Loader2, Radar, Send, Settings } from 'lucide-react';
+import { Activity, Cpu, Loader2, Radar, Send, Settings, Wrench } from 'lucide-react';
 import type {
   AppSettings,
   DeepDiveInput,
@@ -15,6 +15,7 @@ import { EarlyWarningsPanel } from './components/EarlyWarningsPanel';
 import { HardwareSpecsModal } from './components/HardwareSpecsModal';
 import { PermissionCard } from './components/PermissionCard';
 import { SettingsModal } from './components/SettingsModal';
+import { WindowsToolsModal } from './components/WindowsToolsModal';
 
 const STARTER_QUESTIONS = [
   'Why did my laptop restart half an hour ago?',
@@ -35,6 +36,7 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showSpecs, setShowSpecs] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
   const [question, setQuestion] = useState('');
@@ -398,6 +400,15 @@ export function App() {
             <button
               className="btn"
               disabled={busy}
+              onClick={() => setShowTools(true)}
+              title="Run read-only Windows integrity checks, launch built-in troubleshooters, or run guided stock fixes"
+            >
+              <Wrench size={15} />
+              Windows Tools
+            </button>
+            <button
+              className="btn"
+              disabled={busy}
               onClick={() => setShowSpecs(true)}
               title="Inspect native Windows CPU, RAM slots, motherboard, GPU, and security specs with zero AI usage"
             >
@@ -552,6 +563,8 @@ export function App() {
       )}
 
       {showSpecs && <HardwareSpecsModal onClose={() => setShowSpecs(false)} />}
+
+      {showTools && <WindowsToolsModal onClose={() => setShowTools(false)} />}
     </div>
   );
 }

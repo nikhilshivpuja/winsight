@@ -1,13 +1,15 @@
-import type {
-  CollectorResponse,
-  ConfidenceLevel,
-  LlmConfig,
-  MachineContext,
-  NextStepRecommendation,
-  PlaybookId,
-  RiskLevel,
-  SearchConfig,
-  WebCitation,
+import {
+  isValidWindowsToolId,
+  type CollectorResponse,
+  type ConfidenceLevel,
+  type LlmConfig,
+  type MachineContext,
+  type NextStepRecommendation,
+  type PlaybookId,
+  type RiskLevel,
+  type SearchConfig,
+  type WebCitation,
+  type WindowsToolId,
 } from '@winsight/shared';
 import { filterTrustedCitations, sanitizeSearchQuery } from './web-grounding.js';
 
@@ -64,7 +66,8 @@ Rules you MUST follow:
       "risk": "Safe" | "Needs Restart" | "Advanced",
       "riskNote": "What to expect",
       "sourceUrl": "https://...",
-      "sourceLabel": "Source name"
+      "sourceLabel": "Source name",
+      "recommendedToolId": "optional built-in tool ID if directly applicable: sfc_verify | dism_scanhealth | chkdsk_scan | wlan_report | open_troubleshooters | open_windows_update | open_recovery | open_reliability_monitor | open_memory_diag | run_wsreset | flush_dns | renew_ip | reset_network_stack | dism_restore_health | sfc_scannow | reset_wu_cache | restart_explorer"
     }
   ],
   "extraWebUrls": [{"title": "...", "url": "https://..."}]
@@ -268,6 +271,33 @@ function normalizeStepTitle(title: string): string {
     .trim();
 }
 
+export function inferRecommendedToolId(title: string, instructions: string): WindowsToolId | undefined {
+  const text = `${title} ${instructions}`.toLowerCase();
+  if (text.includes('sfc /verifyonly') || text.includes('sfc.exe /verifyonly')) return 'sfc_verify';
+  if (text.includes('dism') && text.includes('scanhealth')) return 'dism_scanhealth';
+  if (text.includes('dism') && text.includes('restorehealth')) return 'dism_restore_health';
+  if (text.includes('sfc /scannow') || text.includes('sfc.exe /scannow') || text.includes('system file checker')) {
+    return 'sfc_scannow';
+  }
+  if (text.includes('chkdsk')) return 'chkdsk_scan';
+  if (text.includes('wlanreport') || text.includes('wlan report') || text.includes('wi-fi report')) {
+    return 'wlan_report';
+  }
+  if (text.includes('flushdns') || text.includes('flush dns')) return 'flush_dns';
+  if (text.includes('ipconfig /renew') || text.includes('ipconfig /release')) return 'renew_ip';
+  if (text.includes('winsock reset') || text.includes('netsh int ip reset')) return 'reset_network_stack';
+  if (text.includes('softwaredistribution') || text.includes('catroot2')) return 'reset_wu_cache';
+  if (text.includes('wsreset') || text.includes('microsoft store cache')) return 'run_wsreset';
+  if (text.includes('explorer.exe') && text.includes('restart')) return 'restart_explorer';
+  if (text.includes('perfmon /rel') || text.includes('reliability monitor')) return 'open_reliability_monitor';
+  if (text.includes('mdsched') || text.includes('windows memory diagnostic')) return 'open_memory_diag';
+  if (text.includes('ms-settings:troubleshoot') || text.includes('windows troubleshooter')) {
+    return 'open_troubleshooters';
+  }
+  if (text.includes('ms-settings:recovery')) return 'open_recovery';
+  return undefined;
+}
+
 export function parseStructuredDiagnosis(
   rawText: string,
   existingCitations: WebCitation[],
@@ -310,15 +340,23 @@ export function parseStructuredDiagnosis(
     }
 
     const rawNextSteps: NextStepRecommendation[] = Array.isArray(parsed.nextSteps)
-      ? parsed.nextSteps.map((step) => ({
-          title: typeof step.title === 'string' ? step.title : 'Suggested check',
-          instructions: typeof step.instructions === 'string' ? step.instructions : '',
-          risk: normalizeRisk(step.risk),
-          riskNote:
-            typeof step.riskNote === 'string' ? step.riskNote : 'Read-only check or standard setting.',
-          sourceUrl: typeof step.sourceUrl === 'string' ? step.sourceUrl : undefined,
-          sourceLabel: typeof step.sourceLabel === 'string' ? step.sourceLabel : undefined,
-        }))
+      ? parsed.nextSteps.map((step) => {
+          const title = typeof step.title === 'string' ? step.title : 'Suggested check';
+          const instructions = typeof step.instructions === 'string' ? step.instructions : '';
+          const recommendedToolId = isValidWindowsToolId(step.recommendedToolId)
+            ? step.recommendedToolId
+            : inferRecommendedToolId(title, instructions);
+          return {
+            title,
+            instructions,
+            risk: normalizeRisk(step.risk),
+            riskNote:
+              typeof step.riskNote === 'string' ? step.riskNote : 'Read-only check or standard setting.',
+            sourceUrl: typeof step.sourceUrl === 'string' ? step.sourceUrl : undefined,
+            sourceLabel: typeof step.sourceLabel === 'string' ? step.sourceLabel : undefined,
+            ...(recommendedToolId ? { recommendedToolId } : {}),
+          };
+        })
       : [];
 
     const nextSteps = filterRedundantRecommendations(

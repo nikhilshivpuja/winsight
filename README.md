@@ -4,8 +4,8 @@
   <p><strong>An open-source Windows diagnostic detective that reads the system logs Windows hides, scrubs private data locally, and explains what happened in plain English.</strong></p>
 
   <p>
-    <a href="https://github.com/nikhilshivpuja/winsight/releases/latest/download/WinSight.Setup.0.1.0.exe">
-      <img src="https://img.shields.io/badge/Download-WinSight%20Setup%20v0.1.0%20(.exe)-2563eb?style=for-the-badge&logo=windows&logoColor=white" alt="Download WinSight Setup v0.1.0" />
+    <a href="https://github.com/nikhilshivpuja/winsight/releases/latest/download/WinSight.Setup.0.2.0.exe">
+      <img src="https://img.shields.io/badge/Download-WinSight%20Setup%20v0.2.0%20(.exe)-2563eb?style=for-the-badge&logo=windows&logoColor=white" alt="Download WinSight Setup v0.2.0" />
     </a>
   </p>
 
@@ -56,7 +56,7 @@ Nobody wants to dig through 500 cryptic `DCOM 10016` noise entries to find one r
 
   <img width="2196" height="1422" alt="WinSight Proactive Alerts and repeat history" src="https://github.com/user-attachments/assets/775c69fe-a409-4f15-97fc-e6c601356ca1" />
 
-- **🖥️ Native PC Specs (Zero Bloatware):** Click **PC Specs** in the top bar (zero AI tokens) to inspect motherboard, BIOS, CPU cores/threads, individual RAM DIMM slots & `MT/s` clock speed, GPUs & driver versions, Secure Boot, TPM, and storage drives via native WMI/Registry — plus one-click **Copy Specs**.
+- **🖥️ Native PC Specs & Windows Built-in Tools Base Controls:** Click **PC Specs** in the top bar (zero AI tokens) for motherboard, BIOS, CPU, RAM DIMM `MT/s` slots, GPUs, Secure Boot, TPM, and storage drives — or open **Windows Tools** for stock read-only checks (`sfc /verifyonly`, `DISM /ScanHealth`, `chkdsk /scan`, Wi-Fi report), native Windows Troubleshooters & Reliability Monitor, and preview-confirmed built-in fixes (`DISM /RestoreHealth`, `sfc /scannow`, `ipconfig /flushdns`, `wsreset`, Windows Update cache reset) wired right into allowlisted diagnosis steps.
 
 ---
 
@@ -106,8 +106,8 @@ winsight/
 
 No coding, Node.js, or `.NET` runtime installation required — the Windows installer bundles everything inside.
 
-1. **Download the Installer:** **[Direct Download `WinSight Setup 0.1.0.exe`](https://github.com/nikhilshivpuja/winsight/releases/latest/download/WinSight.Setup.0.1.0.exe)** (or view **[all releases &amp; SHA-256 checksums](https://github.com/nikhilshivpuja/winsight/releases/latest)**).
-2. **Run Setup:** Double-click `WinSight Setup 0.1.0.exe`.
+1. **Download the Installer:** **[Direct Download `WinSight Setup 0.2.0.exe`](https://github.com/nikhilshivpuja/winsight/releases/latest/download/WinSight.Setup.0.2.0.exe)** (or view **[all releases &amp; SHA-256 checksums](https://github.com/nikhilshivpuja/winsight/releases/latest)**).
+2. **Run Setup:** Double-click `WinSight Setup 0.2.0.exe`.
    - *Windows SmartScreen note:* Because WinSight is currently an unsigned open-source build, Windows Defender SmartScreen may show **"Windows protected your PC"** on first launch. Click **More info → Run anyway** (or verify the SHA-256 checksum on the release page / build from source below).
 3. **Complete 30-Second Setup:** Launch **WinSight** from your Desktop or Start Menu:
    - Pick an AI provider (**OpenRouter** recommended for 1-key setup, **OpenAI / Anthropic / Gemini**, or **Local LLM** with `Ollama` for 100% offline use).

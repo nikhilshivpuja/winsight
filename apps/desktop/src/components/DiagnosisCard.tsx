@@ -1,6 +1,27 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, Mail, ShieldCheck, Sparkles } from 'lucide-react';
-import { OFFICIAL_FEEDBACK_EMAIL, type AuditRecord, type DeepDiveInput, type DiagnosisResponse } from '@winsight/shared';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Mail,
+  Play,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
+import {
+  OFFICIAL_FEEDBACK_EMAIL,
+  getWindowsToolById,
+  type AuditRecord,
+  type DeepDiveInput,
+  type DiagnosisResponse,
+  type WindowsToolDefinition,
+  type WindowsToolRunResult,
+} from '@winsight/shared';
 import { getPlatformBridge } from '../bridge';
 
 interface Props {
@@ -17,13 +38,46 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
   const [completedSteps, setCompletedSteps] = useState<string[]>([]);
   const [followUpNote, setFollowUpNote] = useState('');
   const [copiedFeedback, setCopiedFeedback] = useState(false);
+  const [confirmingStepIdx, setConfirmingStepIdx] = useState<number | null>(null);
+  const [runningStepIdx, setRunningStepIdx] = useState<number | null>(null);
+  const [stepToolResults, setStepToolResults] = useState<Record<number, WindowsToolRunResult>>({});
 
   useEffect(() => {
     setCompletedSteps([]);
     setFollowUpNote('');
     setAudit(null);
     setActiveTab('local');
+    setConfirmingStepIdx(null);
+    setRunningStepIdx(null);
+    setStepToolResults({});
   }, [diagnosis.id]);
+
+  async function runStepTool(idx: number, stepTitle: string, tool: WindowsToolDefinition) {
+    setConfirmingStepIdx(null);
+    setRunningStepIdx(idx);
+    try {
+      const result = await getPlatformBridge().runWindowsTool(tool.id);
+      setStepToolResults((prev) => ({ ...prev, [idx]: result }));
+      if (result.ok && !result.cancelled) {
+        setCompletedSteps((prev) => (prev.includes(stepTitle) ? prev : [...prev, stepTitle]));
+      }
+    } catch (err) {
+      setStepToolResults((prev) => ({
+        ...prev,
+        [idx]: {
+          toolId: tool.id,
+          ok: false,
+          exitCode: 1,
+          durationMs: 0,
+          output: err instanceof Error ? err.message : 'Tool execution failed.',
+          ranElevated: tool.requiresAdmin,
+          executedAt: new Date().toISOString(),
+        },
+      }));
+    } finally {
+      setRunningStepIdx(null);
+    }
+  }
 
   function toggleCompletedStep(title: string) {
     setCompletedSteps((prev) =>
@@ -110,6 +164,12 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
           </div>
           {diagnosis.nextSteps.map((step, idx) => {
             const isDone = completedSteps.includes(step.title);
+            const linkedTool = step.recommendedToolId
+              ? getWindowsToolById(step.recommendedToolId)
+              : undefined;
+            const isConfirming = confirmingStepIdx === idx;
+            const isRunning = runningStepIdx === idx;
+            const toolResult = stepToolResults[idx];
             return (
               <div
                 key={idx}
@@ -142,17 +202,95 @@ export function DiagnosisCard({ diagnosis, busy = false, onDiveDeeper }: Props) 
                 <p style={{ margin: '6px 0', fontSize: '0.86rem', lineHeight: 1.45 }}>
                   {step.instructions}
                 </p>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: '0.78rem', color: 'var(--muted)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: '0.78rem', color: 'var(--muted)', flexWrap: 'wrap' }}>
                   <span>Risk note: {step.riskNote}</span>
-                  {step.sourceUrl && (
-                    <button
-                      className="link-btn"
-                      onClick={() => void getPlatformBridge().openExternalUrl(step.sourceUrl!)}
-                    >
-                      {step.sourceLabel || 'Source'} <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
-                    </button>
-                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {linkedTool && (
+                      <button
+                        className="btn"
+                        style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                        disabled={busy || runningStepIdx !== null}
+                        onClick={() => {
+                          if (linkedTool.category === 'repair') {
+                            setConfirmingStepIdx((prev) => (prev === idx ? null : idx));
+                          } else {
+                            void runStepTool(idx, step.title, linkedTool);
+                          }
+                        }}
+                        title={`Command: ${linkedTool.commandPreview}`}
+                      >
+                        {isRunning ? (
+                          <Loader2 size={12} className="spin" />
+                        ) : linkedTool.category === 'builtin_ui' ? (
+                          <ExternalLink size={12} />
+                        ) : (
+                          <Wrench size={12} />
+                        )}
+                        {isRunning ? 'Running...' : linkedTool.shortLabel}
+                      </button>
+                    )}
+                    {step.sourceUrl && (
+                      <button
+                        className="link-btn"
+                        onClick={() => void getPlatformBridge().openExternalUrl(step.sourceUrl!)}
+                      >
+                        {step.sourceLabel || 'Source'} <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {linkedTool && isConfirming && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(245, 158, 11, 0.45)',
+                      background: 'rgba(245, 158, 11, 0.08)',
+                      fontSize: '0.79rem',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#fbbf24', fontWeight: 600 }}>
+                        <ShieldAlert size={13} />
+                        <span>Preview: <code>{linkedTool.commandPreview}</code></span>
+                      </div>
+                      <div style={{ color: 'var(--text)', marginTop: 2 }}>{linkedTool.sideEffectNote}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn" style={{ padding: '4px 10px', fontSize: '0.77rem' }} onClick={() => setConfirmingStepIdx(null)}>
+                        Cancel
+                      </button>
+                      <button
+                        className="btn btn-primary"
+                        style={{ padding: '4px 10px', fontSize: '0.77rem' }}
+                        onClick={() => void runStepTool(idx, step.title, linkedTool)}
+                      >
+                        <Play size={12} />
+                        Confirm &amp; Run
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {toolResult && (
+                  <pre
+                    className="pre-box"
+                    style={{
+                      marginTop: 8,
+                      maxHeight: 120,
+                      fontSize: '0.75rem',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {toolResult.output}
+                  </pre>
+                )}
               </div>
             );
           })}

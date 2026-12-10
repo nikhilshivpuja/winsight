@@ -6,6 +6,7 @@ import type {
   LlmConfig,
   PlatformBridge,
   RunDiagnosisInput,
+  WindowsToolId,
 } from '@winsight/shared';
 
 const bridge: PlatformBridge = {
@@ -35,6 +36,7 @@ const bridge: PlatformBridge = {
   getAppLogs: () => ipcRenderer.invoke('winsight:getAppLogs'),
   openAppLogsFolder: () => ipcRenderer.invoke('winsight:openAppLogsFolder'),
   getHardwareSpecs: () => ipcRenderer.invoke('winsight:getHardwareSpecs'),
+  runWindowsTool: (toolId: WindowsToolId) => ipcRenderer.invoke('winsight:runWindowsTool', toolId),
 };
 
 contextBridge.exposeInMainWorld('winsight', bridge);

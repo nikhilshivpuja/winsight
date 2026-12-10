@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { CollectorResponse } from '@winsight/shared';
+import {
+  WINDOWS_TOOLS_CATALOG,
+  isValidWindowsToolId,
+  type CollectorResponse,
+} from '@winsight/shared';
 import {
   buildDiagnosticSearchQueries,
   buildGeneralFeedbackMailto,
@@ -8,6 +12,7 @@ import {
   extractVerifiedSystemState,
   filterCollectorNoise,
   filterTrustedCitations,
+  inferRecommendedToolId,
   needsAiQueryPlanning,
   parseStructuredDiagnosis,
   sanitizeSearchQuery,
@@ -487,5 +492,58 @@ describe('Event 1000/1001/1002 separation, exe bucketing, and ACL awareness', ()
     const verifiedState = extractVerifiedSystemState(filtered);
     expect(verifiedState.appCrash1000Count).toBe(25);
     expect(verifiedState.werArchiveAccessNote).toContain('495 of 500 WER ReportArchive folders');
+  });
+});
+
+describe('Windows Built-in Tools allowlist & recommendation wiring', () => {
+  it('enforces a unique static allowlist catalog and rejects arbitrary commands', () => {
+    expect(WINDOWS_TOOLS_CATALOG.length).toBeGreaterThanOrEqual(15);
+    const ids = WINDOWS_TOOLS_CATALOG.map((t) => t.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    expect(isValidWindowsToolId('sfc_verify')).toBe(true);
+    expect(isValidWindowsToolId('dism_restore_health')).toBe(true);
+    expect(isValidWindowsToolId('open_troubleshooters')).toBe(true);
+    expect(isValidWindowsToolId('cmd /c del *.*')).toBe(false);
+    expect(isValidWindowsToolId('powershell -enc abc')).toBe(false);
+    expect(isValidWindowsToolId(null)).toBe(false);
+  });
+
+  it('validates and infers allowlisted recommendedToolId on diagnosis nextSteps', () => {
+    const raw = JSON.stringify({
+      confidence: 'Likely',
+      bottomLine: 'Windows servicing or DNS state may need verification.',
+      whyItHappened: 'App crashes occurred alongside corrupt system files.',
+      nextSteps: [
+        {
+          title: 'Run DISM health repair',
+          instructions: 'Run DISM /Online /Cleanup-Image /RestoreHealth from elevated command prompt.',
+          risk: 'Safe',
+          riskNote: 'Repairs Windows image.',
+          recommendedToolId: 'dism_restore_health',
+        },
+        {
+          title: 'Flush local DNS cache',
+          instructions: 'Clear resolver cache using ipconfig /flushdns.',
+          risk: 'Safe',
+          riskNote: 'No disconnect.',
+          recommendedToolId: 'rm -rf /',
+        },
+        {
+          title: 'Run Windows Built-in Troubleshooters',
+          instructions: 'Open ms-settings:troubleshoot and select Audio.',
+          risk: 'Safe',
+          riskNote: 'Read-only launcher.',
+        },
+      ],
+    });
+
+    const parsed = parseStructuredDiagnosis(raw, []);
+    expect(parsed.nextSteps).toHaveLength(3);
+    expect(parsed.nextSteps[0].recommendedToolId).toBe('dism_restore_health');
+    // Unapproved recommendedToolId rejected; safe deterministic fallback maps "ipconfig /flushdns" -> 'flush_dns'
+    expect(parsed.nextSteps[1].recommendedToolId).toBe('flush_dns');
+    expect(parsed.nextSteps[2].recommendedToolId).toBe('open_troubleshooters');
+    expect(inferRecommendedToolId('Reset Store', 'Run wsreset.exe')).toBe('run_wsreset');
   });
 });

@@ -19,6 +19,7 @@ import { runWindowsCollector } from './collector-runner.js';
 import { appLogger } from './logger.js';
 import { WinSightStorage } from './storage.js';
 import { TrayFlightRecorder } from './tray.js';
+import { runAllowlistedWindowsTool } from './windows-tools-runner.js';
 
 let mainWindow: BrowserWindow | null = null;
 const storage = new WinSightStorage();
@@ -371,6 +372,10 @@ function registerIpc(): void {
     );
     return res.hardwareProfile ?? {};
   });
+
+  ipcMain.handle('winsight:runWindowsTool', (_event, toolId: unknown) =>
+    runAllowlistedWindowsTool(toolId),
+  );
 }
 
 process.on('uncaughtException', (err) => {
